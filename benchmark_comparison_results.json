@@ -583,5 +583,221 @@
     "timestamps": {
       "start": 1794588791.4020634
     }
+  },
+  {
+    "tier_id": "2",
+    "name": "tier2-l4",
+    "accelerator": "L4",
+    "high_mem": false,
+    "model": "qwen4-35b-a3b:iq3",
+    "cost_hr": 1.94,
+    "status": "UNAVAILABLE",
+    "metrics": {
+      "t_teardown_sec": 0.69,
+      "cu_spent": 0.0
+    },
+    "quality": {},
+    "timestamps": {
+      "start": 1796399134.9788475
+    },
+    "error": "GPU pool exhausted for L4: Command '['colab', 'new', '-s', 'eval-t2-1796399134', '--gpu', 'L4']' timed out after 180 seconds"
+  },
+  {
+    "tier_id": "2",
+    "name": "tier2-l4",
+    "accelerator": "L4",
+    "high_mem": false,
+    "model": "qwen4-35b-a3b:iq3",
+    "cost_hr": 1.94,
+    "status": "UNAVAILABLE",
+    "metrics": {
+      "t_teardown_sec": 0.67,
+      "cu_spent": 0.0
+    },
+    "quality": {},
+    "timestamps": {
+      "start": 1796399339.1923258
+    },
+    "error": "GPU pool exhausted for L4: Command '['colab', 'new', '-s', 'eval-t2-1796399338', '--gpu', 'L4']' timed out after 360 seconds"
+  },
+  {
+    "tier_id": "2",
+    "name": "tier2-l4",
+    "accelerator": "L4",
+    "high_mem": false,
+    "model": "qwen4-35b-a3b:iq3",
+    "cost_hr": 1.94,
+    "status": "UNAVAILABLE",
+    "metrics": {
+      "t_teardown_sec": 0.72,
+      "cu_spent": 0.0
+    },
+    "quality": {},
+    "timestamps": {
+      "start": 1796399784.1381485
+    },
+    "error": "GPU pool exhausted for L4: Command '['colab', 'new', '-s', 'eval-t2-1796399783', '--gpu', 'L4']' returned non-zero exit status 1."
+  },
+  {
+    "tier_id": "2",
+    "name": "tier2-l4",
+    "accelerator": "L4",
+    "high_mem": false,
+    "model": "qwen4-35b-a3b:iq3",
+    "cost_hr": 1.94,
+    "status": "UNAVAILABLE",
+    "metrics": {
+      "t_teardown_sec": 0.69,
+      "cu_spent": 0.0
+    },
+    "quality": {},
+    "timestamps": {
+      "start": 1796399905.0163057
+    },
+    "error": "GPU pool exhausted for L4: Command '['colab', 'new', '-s', 'eval-t2-1796399904', '--gpu', 'L4']' returned non-zero exit status 1."
+  },
+  {
+    "tier_id": "2",
+    "name": "tier2-l4",
+    "accelerator": "L4",
+    "high_mem": false,
+    "model": "qwen4-35b-a3b:iq3",
+    "cost_hr": 1.94,
+    "status": "FAILED",
+    "metrics": {
+      "t_provision_sec": 6.33,
+      "gpu_hardware": "[colab] A new version of Colab CLI is available: 0.8.0 (current: 0.7.5)\n[colab] Run 'colab update' to update.\n[colab] To silence this check, set \"enable_update_check\": false in ~/.config/colab-cli/settings.json\n\nNVIDIA L4, 23034 MiB, 580.82.07",
+      "t_load_sec": 666.26,
+      "vram_used_after_load": "17652 MiB",
+      "ram_used_mib_after_load": 3550,
+      "ram_total_mib": 54229,
+      "t_teardown_sec": 1.26,
+      "cu_spent": 1.0
+    },
+    "quality": {},
+    "timestamps": {
+      "start": 1796400043.2009718
+    },
+    "error": "Expecting value: line 1 column 2 (char 1)"
+  },
+  {
+    "tier_id": "2",
+    "name": "tier2-l4",
+    "accelerator": "L4",
+    "high_mem": false,
+    "model": "qwen4-35b-a3b:iq3",
+    "cost_hr": 1.94,
+    "status": "FAILED",
+    "metrics": {
+      "t_provision_sec": 38.69,
+      "gpu_hardware": "[colab] A new version of Colab CLI is available: 0.8.0 (current: 0.7.5)\n[colab] Run 'colab update' to update.\n[colab] To silence this check, set \"enable_update_check\": false in ~/.config/colab-cli/settings.json\n\nNVIDIA L4, 23034 MiB, 580.82.07",
+      "t_teardown_sec": 1.09,
+      "cu_spent": 0.56
+    },
+    "quality": {},
+    "timestamps": {
+      "start": 1796401485.9162128
+    },
+    "error": "Server startup timeout. Log:\n\n[colab] A new version of Colab CLI is available: 0.8.0 (current: 0.7.5)\n[colab] Run 'colab update' to update.\n[colab] To silence this check, set \"enable_update_check\": false in ~/.config/colab-cli/settings.json\n\n\ud83d\ude80 Montando Google Drive v\u00eda Rclone en modo headless...\n   -> Instalando rclone en Colab VM...\n2026/12/04 16:26:22 NOTICE: gdrive: This remote uses rclone's shared Google Drive client_id, which is being retired and will stop working during 2026. Create your own client_id to avoid interruption: https://rclone.org/drive/#making-your-own-client-id\n\u2705 Google Drive montado exitosamente en modo headless.\n\u2705 Google Drive conectado: Cach\u00e9 HF persistente en /content/drive/MyDrive/ColabModelsCache/huggingface\n   (Si el modelo ya fue descargado previamente, iniciar\u00e1 de inmediato sin descargar)\n===========================================================================\n\ud83d\ude80 GOOGLE COLAB LLAMA-SERVER | TIER 2: NVIDIA L4 (24 GB VRAM)\n\ud83c\udfaf Modelo activo:      \u26a1 Qwen 4 35B-A3B MoE UD-IQ3_S (Day-Zero b12977 / 32k ctx - Tier 2 L4)\n\ud83d\udce6 Repositorio GGUF:   unsloth/Qwen4-35B-A3B-GGUF\n\ud83d\udcc4 Archivo espec\u00edfico: UD-IQ3_S/Qwen4-35B-A3B-UD-IQ3_S-00001-of-00002.gguf\n\ud83d\udccf Ventana contexto:   32,768 tokens\n===========================================================================\n\ud83d\udd0d 1/4 Verificando GPU NVIDIA...\n\ud83c\udfae GPU Detectada: NVIDIA L4, 23034 MiB\n\ud83e\uddf9 Limpiando procesos previos y liberando VRAM...\n\ud83d\udce6 2/4 Descargando cliente de t\u00fanel Cloudflare...\n\ud83d\udce6 3/4 Verificando motor de inferencia llama.cpp con CUDA 12.8...\n   -> Descargando binarios llama-server...\n   -> Descargando runtime CUDA cuBLAS...\n\ud83d\udce5 Copiando modelo desde Drive a NVMe local (gdrive:ColabModelsCache/huggingface/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/85a51187d937d87d799be9a10fa30732ee31432c/UD-IQ3_S -> /content/local_models/UD-IQ3_S)...\n2026/12/04 16:26:46 NOTICE: gdrive: This remote uses rclone's shared Google Drive client_id, which is being retired and will stop working during 2026. Create your own client_id to avoid interruption: https://rclone.org/drive/#making-your-own-client-id\n\n"
+  },
+  {
+    "tier_id": "2",
+    "name": "tier2-l4",
+    "accelerator": "L4",
+    "high_mem": false,
+    "model": "qwen4-35b-a3b:iq3",
+    "cost_hr": 1.94,
+    "status": "UNAVAILABLE",
+    "metrics": {
+      "t_teardown_sec": 0.65,
+      "cu_spent": 0.0
+    },
+    "quality": {},
+    "timestamps": {
+      "start": 1796402368.054198
+    },
+    "error": "GPU pool exhausted for L4: Command '['colab', 'new', '-s', 'eval-t2-1796402367', '--gpu', 'L4']' returned non-zero exit status 1."
+  },
+  {
+    "tier_id": "2",
+    "name": "tier2-l4",
+    "accelerator": "L4",
+    "high_mem": false,
+    "model": "qwen4-35b-a3b:iq3",
+    "cost_hr": 1.94,
+    "status": "FAILED",
+    "metrics": {
+      "t_provision_sec": 38.75,
+      "gpu_hardware": "[colab] A new version of Colab CLI is available: 0.8.0 (current: 0.7.5)\n[colab] Run 'colab update' to update.\n[colab] To silence this check, set \"enable_update_check\": false in ~/.config/colab-cli/settings.json\n\nNVIDIA L4, 23034 MiB, 580.82.07",
+      "t_teardown_sec": 1.0,
+      "cu_spent": 0.68
+    },
+    "quality": {},
+    "timestamps": {
+      "start": 1796402504.6495218
+    },
+    "error": "Server startup timeout. Log:\n\n[colab] A new version of Colab CLI is available: 0.8.0 (current: 0.7.5)\n[colab] Run 'colab update' to update.\n[colab] To silence this check, set \"enable_update_check\": false in ~/.config/colab-cli/settings.json\n\n2026/12/04 16:59:46 INFO  :    26.360 GiB / 27.762 GiB, 95%, 37.482 MiB/s, ETA 38s\n2026/12/04 17:00:01 INFO  :    26.825 GiB / 27.762 GiB, 97%, 30.338 MiB/s, ETA 31s\n2026/12/04 17:00:16 INFO  :    27.104 GiB / 27.762 GiB, 98%, 24.231 MiB/s, ETA 27s\n2026/12/04 17:00:31 INFO  :    27.104 GiB / 27.762 GiB, 98%, 9.203 MiB/s, ETA 1m13s\n2026/12/04 17:00:46 INFO  :    27.167 GiB / 27.762 GiB, 98%, 5.253 MiB/s, ETA 1m56s\n2026/12/04 17:01:01 INFO  :    27.354 GiB / 27.762 GiB, 99%, 8.547 MiB/s, ETA 48s\n2026/12/04 17:01:16 INFO  :    27.354 GiB / 27.762 GiB, 99%, 3.246 MiB/s, ETA 2m8s\n2026/12/04 17:01:31 INFO  :    27.417 GiB / 27.762 GiB, 99%, 5.093 MiB/s, ETA 1m9s\n2026/12/04 17:01:46 INFO  :    27.762 GiB / 27.762 GiB, 100%, 16.751 MiB/s, ETA 0s\n2026/12/04 17:02:01 INFO  :    27.762 GiB / 27.762 GiB, 100%, 6.666 MiB/s, ETA 0s\n2026/12/04 17:02:16 INFO  :    27.762 GiB / 27.762 GiB, 100%, 2.532 MiB/s, ETA 0s\n2026/12/04 17:02:23 INFO  : Qwen4-35B-A3B-UD-IQ3_S-00001-of-00002.gguf: Multi-thread Copied (new)\n2026/12/04 17:02:23 INFO  :    27.762 GiB / 27.762 GiB, 100%, 1.511 MiB/s, ETA 0s\n   \u2705 Copia a NVMe local completada en 1111.1s\n\n\u2699\ufe0f  4/4 Iniciando llama-server (qwen4-35b-a3b:iq3) con 32768 tokens...\n   \ud83d\udcbe Cargando directamente desde cach\u00e9 Drive: /content/local_models/UD-IQ3_S/Qwen4-35B-A3B-UD-IQ3_S-00001-of-00002.gguf\n   \u26a0\ufe0f error: invalid argument: --no-mmap\n\n\u26a0\ufe0f Reintentando arranque de Qwen4 con --fit on + override PLE a CPU RAM...\n   \u26a0\ufe0f error: invalid argument: --no-mmap\n\n\u274c Error cr\u00edtico: llama-server no pudo iniciar.\n0.00.208.331 W Setting 'enable_thinking' via --chat-template-kwargs is deprecated. Use --reasoning on / --reasoning off instead.\nerror: invalid argument: --no-mmap\n\n"
+  },
+  {
+    "tier_id": "2",
+    "name": "tier2-l4",
+    "accelerator": "L4",
+    "high_mem": false,
+    "model": "qwen4-35b-a3b:iq3",
+    "cost_hr": 1.94,
+    "status": "FAILED",
+    "metrics": {
+      "t_provision_sec": 3.42,
+      "gpu_hardware": "[colab] A new version of Colab CLI is available: 0.8.0 (current: 0.7.5)\n[colab] Run 'colab update' to update.\n[colab] To silence this check, set \"enable_update_check\": false in ~/.config/colab-cli/settings.json\n\nNVIDIA L4, 23034 MiB, 580.82.07",
+      "t_teardown_sec": 1.07,
+      "cu_spent": 2.02
+    },
+    "quality": {},
+    "timestamps": {
+      "start": 1796405275.1769426
+    },
+    "error": "Server startup timeout. Log:\n\n[colab] A new version of Colab CLI is available: 0.8.0 (current: 0.7.5)\n[colab] Run 'colab update' to update.\n[colab] To silence this check, set \"enable_update_check\": false in ~/.config/colab-cli/settings.json\n\n2026/12/04 17:27:50 INFO  :    25.854 GiB / 27.762 GiB, 93%, 14.868 MiB/s, ETA 2m11s\n2026/12/04 17:28:05 INFO  :    26.167 GiB / 27.762 GiB, 94%, 16.882 MiB/s, ETA 1m36s\n2026/12/04 17:28:20 INFO  :    26.167 GiB / 27.762 GiB, 94%, 6.412 MiB/s, ETA 4m14s\n2026/12/04 17:28:35 INFO  :    26.417 GiB / 27.762 GiB, 95%, 14.431 MiB/s, ETA 1m35s\n2026/12/04 17:28:50 INFO  :    26.917 GiB / 27.762 GiB, 97%, 28.702 MiB/s, ETA 30s\n2026/12/04 17:29:05 INFO  :    27.229 GiB / 27.762 GiB, 98%, 21.733 MiB/s, ETA 25s\n2026/12/04 17:29:20 INFO  :    27.229 GiB / 27.762 GiB, 98%, 8.254 MiB/s, ETA 1m6s\n2026/12/04 17:29:35 INFO  :    27.292 GiB / 27.762 GiB, 98%, 6.502 MiB/s, ETA 1m14s\n2026/12/04 17:29:50 INFO  :    27.667 GiB / 27.762 GiB, 100%, 17.881 MiB/s, ETA 5s\n2026/12/04 17:30:05 INFO  :    27.762 GiB / 27.762 GiB, 100%, 9.791 MiB/s, ETA 0s\n2026/12/04 17:30:20 INFO  :    27.762 GiB / 27.762 GiB, 100%, 3.719 MiB/s, ETA 0s\n2026/12/04 17:30:31 INFO  : Qwen4-35B-A3B-UD-IQ3_S-00001-of-00002.gguf: Multi-thread Copied (new)\n2026/12/04 17:30:31 INFO  :    27.762 GiB / 27.762 GiB, 100%, 1.828 MiB/s, ETA 0s\n   \u2705 Copia a NVMe local completada en 1560.5s\n\n\u2699\ufe0f  4/4 Iniciando llama-server (qwen4-35b-a3b:iq3) con 32768 tokens...\n   \ud83d\udcbe Cargando directamente desde cach\u00e9 Drive: /content/local_models/UD-IQ3_S/Qwen4-35B-A3B-UD-IQ3_S-00001-of-00002.gguf\n   \u26a0\ufe0f error: invalid argument: --no-mmap\n\n\u26a0\ufe0f Reintentando arranque de Qwen4 con --fit on + override PLE a CPU RAM...\n   \u26a0\ufe0f error: invalid argument: --no-mmap\n\n\u274c Error cr\u00edtico: llama-server no pudo iniciar.\n0.00.202.146 W Setting 'enable_thinking' via --chat-template-kwargs is deprecated. Use --reasoning on / --reasoning off instead.\nerror: invalid argument: --no-mmap\n\n"
+  },
+  {
+    "tier_id": "2",
+    "name": "tier2-l4",
+    "accelerator": "L4",
+    "high_mem": false,
+    "model": "qwen4-35b-a3b:iq3",
+    "cost_hr": 1.94,
+    "status": "SUCCESS",
+    "metrics": {
+      "t_provision_sec": 38.69,
+      "gpu_hardware": "[colab] A new version of Colab CLI is available: 0.8.0 (current: 0.7.5)\n[colab] Run 'colab update' to update.\n[colab] To silence this check, set \"enable_update_check\": false in ~/.config/colab-cli/settings.json\n\nNVIDIA L4, 23034 MiB, 580.82.07",
+      "t_load_sec": 2467.36,
+      "vram_used_after_load": "17652 MiB",
+      "ram_used_mib_after_load": 2385,
+      "ram_total_mib": 54229,
+      "llama_server_rss_mib": 880.0,
+      "t_generation_sec": 25.88,
+      "prompt_tokens": 341,
+      "completion_tokens": 1448,
+      "total_tokens": 1789,
+      "tokens_per_second": 55.96,
+      "finish_reason": "stop",
+      "t_teardown_sec": 1.0,
+      "cu_spent": 1.59
+    },
+    "quality": {
+      "ast_valid": true,
+      "lines_of_code": 174,
+      "tests_collected": 6,
+      "tests_passed": 6,
+      "tests_failed": 0,
+      "has_lock": true,
+      "has_acquire": true,
+      "has_wait": true,
+      "all_tests_pass": true,
+      "error": null,
+      "pytest_output_summary": "  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))"
+    },
+    "timestamps": {
+      "start": 1796407620.1629243
+    }
   }
 ]

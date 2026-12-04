@@ -109,6 +109,14 @@ CATALOGO_MODELOS = {
         "alias": "qwen3.8-27b:q4",
         "desc": "⚡ Qwen 3.8 27B UD Q4_K_M (SOTA High-Precision / 32k ctx - Tier 2 L4)",
         "context": "32768"
+    },
+    "7": {
+        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "file": "UD-IQ3_S/Qwen4-35B-A3B-UD-IQ3_S-00001-of-00002.gguf",
+        "alias": "qwen4-35b-a3b:iq3",
+        "desc": "⚡ Qwen 4 35B-A3B MoE UD-IQ3_S (Day-Zero b12977 / 32k ctx - Tier 2 L4)",
+        "context": "32768",
+        "extra_args": ["-ot", ".*per_layer.*=CPU"]
     }
 }
 
@@ -168,7 +176,7 @@ if not Path("/usr/local/bin/cloudflared").exists():
 # 4. Descargar Binarios Precompilados Oficiales de llama-server + CUDA Runtime
 # ------------------------------------------------------------------------------
 print("📦 3/4 Verificando motor de inferencia llama.cpp con CUDA 12.8...")
-LLAMA_TAG = "b12015"
+LLAMA_TAG = os.environ.get("LLAMA_TAG", "b12977")
 BIN_URL = f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_TAG}/llama-{LLAMA_TAG}-bin-ubuntu-cuda-12.8-x64.tar.gz"
 CUDA_URL = f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_TAG}/cudart-llama-{LLAMA_TAG}-bin-ubuntu-cuda-12.8-x64.tar.gz"
 
@@ -196,10 +204,56 @@ os.environ["PATH"] = f"/opt/llama:{os.environ.get('PATH', '')}"
 # ------------------------------------------------------------------------------
 Path("/tmp/llama_slots").mkdir(parents=True, exist_ok=True)
 
+# Resolver ruta materializada en caché de Google Drive (evita re-descarga si ya existe)
+model_local_path = None
+if USE_GOOGLE_DRIVE_CACHE and ARCHIVO_MODELO and "HF_HOME" in os.environ:
+    repo_base = REPO_MODELO.split(":")[0]
+    repo_snapshots = Path(os.environ["HF_HOME"]) / "hub" / f"models--{repo_base.replace('/', '--')}" / "snapshots"
+    if repo_snapshots.exists():
+        for snap_dir in sorted(repo_snapshots.iterdir(), reverse=True):
+            cand = snap_dir / ARCHIVO_MODELO
+            if cand.exists() and cand.stat().st_size > 1024 * 1024:
+                m_split = re.search(r"-(\d{5})-of-(\d{5})\.gguf$", cand.name)
+                if m_split:
+                    total_shards = int(m_split.group(2))
+                    all_shards_ok = all(
+                        (cand.parent / re.sub(r"-\d{5}-of-\d{5}\.gguf$", f"-{idx:05d}-of-{total_shards:05d}.gguf", cand.name)).exists()
+                        for idx in range(1, total_shards + 1)
+                    )
+                    if all_shards_ok:
+                        model_local_path = str(cand)
+                        break
+                else:
+                    model_local_path = str(cand)
+                    break
+
+# Si el modelo está en Drive FUSE y rclone está disponible, copiar a NVMe local en paralelo (evita latencia FUSE/mmap)
+if model_local_path and model_local_path.startswith("/content/drive/MyDrive/"):
+    cand_path = Path(model_local_path)
+    local_stage_dir = Path("/content/local_models") / cand_path.parent.name
+    local_stage_file = local_stage_dir / cand_path.name
+    if not local_stage_file.exists():
+        rel_dir = cand_path.parent.relative_to(Path("/content/drive/MyDrive"))
+        remote_dir = f"gdrive:{rel_dir}"
+        local_stage_dir.mkdir(parents=True, exist_ok=True)
+        print(f"📥 Copiando modelo desde Drive a NVMe local ({remote_dir} -> {local_stage_dir})...", flush=True)
+        t_cp = time.time()
+        res_cp = subprocess.run([
+            "rclone", "copy", remote_dir, str(local_stage_dir),
+            "--transfers", "2", "--multi-thread-streams", "2", "--buffer-size", "128M",
+            "--stats", "15s", "--stats-one-line", "-v"
+        ])
+        if res_cp.returncode == 0 and local_stage_file.exists():
+            print(f"   ✅ Copia a NVMe local completada en {time.time() - t_cp:.1f}s", flush=True)
+            model_local_path = str(local_stage_file)
+        else:
+            print("   ⚠️ Falló copia paralela a NVMe; usando montaje FUSE directo.", flush=True)
+    else:
+        model_local_path = str(local_stage_file)
+
 print(f"\n⚙️  4/4 Iniciando llama-server ({ALIAS_MODELO}) con {CONTEXT_TOKENS} tokens...")
 server_cmd = [
     "/opt/llama/llama-server",
-    "-hf", REPO_MODELO,
     "--alias", ALIAS_MODELO,
     "--host", "0.0.0.0",
     "--port", "8899",
@@ -218,8 +272,20 @@ server_cmd = [
     "--chat-template-kwargs", '{"enable_thinking": false}'
 ]
 
-if ARCHIVO_MODELO:
-    server_cmd.extend(["-hff", ARCHIVO_MODELO])
+if model_local_path:
+    print(f"   💾 Cargando directamente desde caché Drive: {model_local_path}")
+    server_cmd.extend(["-m", model_local_path])
+else:
+    server_cmd.extend(["-hf", REPO_MODELO])
+    if ARCHIVO_MODELO:
+        server_cmd.extend(["-hff", ARCHIVO_MODELO])
+
+extra_args_env = os.environ.get("COLAB_LLAMA_EXTRA_ARGS", "").strip()
+if extra_args_env:
+    import shlex
+    server_cmd.extend(shlex.split(extra_args_env))
+elif CFG_MODELO.get("extra_args"):
+    server_cmd.extend(CFG_MODELO["extra_args"])
 
 t_deps_done = time.time()
 t_inicio = t_deps_done
@@ -227,54 +293,80 @@ t_descarga_fin = None
 t_carga_tensores = None
 ready = False
 
-server_proc = subprocess.Popen(
-    server_cmd,
-    stdout=subprocess.PIPE,
-    stderr=subprocess.STDOUT,
-    text=True,
-    bufsize=1
-)
+def launch_and_wait(cmd):
+    global t_descarga_fin, t_carga_tensores
+    t_descarga_fin = None
+    t_carga_tensores = None
+    is_ready = False
+    logs_tail = []
 
-for line in server_proc.stdout:
-    line_clean = line.strip()
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1
+    )
 
-    # 1. Detección de progreso de descarga desde Hugging Face
-    if any(k in line for k in ["downloading from", "common_download_file", "downloading"]):
-        print(f"   📥 {line_clean}", flush=True)
+    for line in proc.stdout:
+        line_clean = line.strip()
+        logs_tail.append(line_clean)
+        if len(logs_tail) > 80:
+            logs_tail.pop(0)
 
-    # 2. Detección de inicio de carga en memoria (fin de descarga o hit en caché)
-    if any(k in line for k in ["llama_model_loader", "loaded meta data", "llm_load_vocab"]) and t_descarga_fin is None:
-        t_descarga_fin = time.time()
-        seg_descarga = t_descarga_fin - t_inicio
-        if seg_descarga < 3.0:
-            print(f"   📦 Modelo verificado en caché local ({seg_descarga:.2f}s - sin re-descarga)", flush=True)
-        else:
-            print(f"   ✅ Descarga completada desde Hugging Face en {seg_descarga:.1f}s", flush=True)
+        # 1. Detección de progreso de descarga desde Hugging Face
+        if any(k in line for k in ["downloading from", "common_download_file", "downloading"]):
+            print(f"   📥 {line_clean}", flush=True)
 
-    # 3. Detección de carga de capas en GPU, buffers y KV Cache
-    if any(k in line for k in ["ggml_cuda", "offloaded", "load_tensors", "compute buffer", "kv self size"]):
-        print(f"   🚀 {line_clean}", flush=True)
+        # 2. Detección de inicio de carga en memoria (fin de descarga o hit en caché)
+        if any(k in line for k in ["llama_model_loader", "loaded meta data", "llm_load_vocab"]) and t_descarga_fin is None:
+            t_descarga_fin = time.time()
+            seg_descarga = t_descarga_fin - t_inicio
+            if seg_descarga < 3.0:
+                print(f"   📦 Modelo verificado en caché local ({seg_descarga:.2f}s - sin re-descarga)", flush=True)
+            else:
+                print(f"   ✅ Descarga completada desde Hugging Face en {seg_descarga:.1f}s", flush=True)
 
-    # 4. Extracción de métrica interna de carga de llama.cpp (ms)
-    match_load = re.search(r"load time\s*=\s*([\d\.]+)\s*ms", line)
-    if match_load:
-        t_carga_tensores = float(match_load.group(1)) / 1000.0
-        print(f"   ⚡ Carga pura de tensores (llama.cpp): {t_carga_tensores:.2f}s", flush=True)
+        # 3. Detección de carga de capas en GPU, buffers y KV Cache
+        if any(k in line for k in ["ggml_cuda", "offloaded", "load_tensors", "compute buffer", "kv self size", "fit"]):
+            print(f"   🚀 {line_clean}", flush=True)
 
-    # 5. Detección de errores
-    if "error" in line.lower() or "invalid" in line.lower():
-        print(f"   ⚠️ {line_clean}", flush=True)
+        # 4. Extracción de métrica interna de carga de llama.cpp (ms)
+        match_load = re.search(r"load time\s*=\s*([\d\.]+)\s*ms", line)
+        if match_load:
+            t_carga_tensores = float(match_load.group(1)) / 1000.0
+            print(f"   ⚡ Carga pura de tensores (llama.cpp): {t_carga_tensores:.2f}s", flush=True)
 
-    # 6. Detección de servidor activo
-    if "HTTP server listening" in line or "listening on" in line:
-        ready = True
-        break
+        # 5. Detección de errores
+        if "error" in line.lower() or "invalid" in line.lower() or "out of memory" in line.lower():
+            print(f"   ⚠️ {line_clean}", flush=True)
+
+        # 6. Detección de servidor activo
+        if "HTTP server listening" in line or "listening on" in line:
+            is_ready = True
+            break
+
+    return proc, is_ready, "\n".join(logs_tail)
+
+server_proc, ready, startup_log = launch_and_wait(server_cmd)
+
+if (not ready or server_proc.poll() is not None) and MODELO_ELEGIDO == "7":
+    if any(k in startup_log.lower() for k in ["out of memory", "cudamalloc", "failed to allocate", "unrecognized", "invalid argument"]):
+        print("\n⚠️ Reintentando arranque de Qwen4 con --fit on + override PLE a CPU RAM...", flush=True)
+        subprocess.run("pkill -9 -f llama-server || true", shell=True)
+        time.sleep(1)
+        retry_cmd = list(server_cmd)
+        if "--fit" not in retry_cmd:
+            retry_cmd.extend(["--fit", "on"])
+        t_inicio = time.time()
+        server_proc, ready, startup_log = launch_and_wait(retry_cmd)
 
 t_fin = time.time()
 tiempo_total = t_fin - t_inicio
 
 if not ready or server_proc.poll() is not None:
     print("\n❌ Error crítico: llama-server no pudo iniciar.")
+    print(startup_log)
     sys.exit(1)
 
 # Reporte estructurado de métricas de tiempo

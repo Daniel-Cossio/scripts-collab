@@ -100,6 +100,19 @@ if len(sys.argv) > 1:
                 "file": "Qwen3.8-27B-UD-Q4_K_M.gguf"
             }
         ]
+    elif arg in ("qwen4", "qwen4-35b"):
+        MODELS_TO_DOWNLOAD = [
+            {
+                "tier": "Tier 2 (L4 - Qwen 4 35B-A3B UD-IQ3_S Shard 1/2)",
+                "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+                "file": "UD-IQ3_S/Qwen4-35B-A3B-UD-IQ3_S-00001-of-00002.gguf"
+            },
+            {
+                "tier": "Tier 2 (L4 - Qwen 4 35B-A3B UD-IQ3_S Shard 2/2)",
+                "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+                "file": "UD-IQ3_S/Qwen4-35B-A3B-UD-IQ3_S-00002-of-00002.gguf"
+            }
+        ]
     elif arg in ("3,4", "3-4", "heavy", "big", "grandes"):
         MODELS_TO_DOWNLOAD = [
             {
@@ -167,19 +180,29 @@ for item in MODELS_TO_DOWNLOAD:
         ]
         subprocess.run(sync_cmd, check=True)
 
-        # 2. Fix de materialización: rclone copyto -L para asegurar que el archivo en snapshots/ sea real en Drive
+        # 2. Fix de materialización: intentar copyto server-side desde blobs/ en Drive y fallback a copyto -L
         rel_path = Path(path).relative_to(local_cache_dir / "hub")
         remote_dest = f"gdrive:ColabModelsCache/huggingface/hub/{rel_path}"
-        print(f"   Materializando {item['file']} en {remote_dest} vía rclone copyto -L...")
-        copyto_cmd = [
-            "rclone", "copyto", "-L",
-            str(path),
-            remote_dest,
-            "--buffer-size", "128M",
-            "--stats", "15s",
-            "-v"
-        ]
-        subprocess.run(copyto_cmd, check=True)
+        resolved_path = Path(path).resolve()
+        server_side_ok = False
+        if Path(path).is_symlink() and resolved_path.is_relative_to(local_cache_dir / "hub"):
+            blob_rel = resolved_path.relative_to(local_cache_dir / "hub")
+            remote_blob = f"gdrive:ColabModelsCache/huggingface/hub/{blob_rel}"
+            print(f"   Materializando {item['file']} server-side desde {remote_blob} -> {remote_dest}...")
+            res_ss = subprocess.run(["rclone", "copyto", remote_blob, remote_dest, "-v"])
+            server_side_ok = (res_ss.returncode == 0)
+
+        if not server_side_ok:
+            print(f"   Materializando {item['file']} en {remote_dest} vía rclone copyto -L...")
+            copyto_cmd = [
+                "rclone", "copyto", "-L",
+                str(path),
+                remote_dest,
+                "--buffer-size", "128M",
+                "--stats", "15s",
+                "-v"
+            ]
+            subprocess.run(copyto_cmd, check=True)
 
         t_sync = time.time() - t_sync_start
         print(f"   🎉 ¡Sincronización confirmada en Google Drive en {t_sync:.1f}s!")

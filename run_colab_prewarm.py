@@ -130,7 +130,12 @@ print(f"STATUS:{is_running}---LOG---{log_tail}")
         # 5. Verificación final de archivos en Drive directamente vía Rclone
         print("\n🔍 [5/5] Verificando presencia de modelos en Google Drive vía Rclone local...")
         try:
-            target_subpath = "models--unsloth--Qwen3.8-27B-GGUF/" if "qwen" in target.lower() else ""
+            if target.lower() in ("qwen4", "qwen4-35b"):
+                target_subpath = "models--unsloth--Qwen4-35B-A3B-GGUF/"
+            elif "qwen" in target.lower():
+                target_subpath = "models--unsloth--Qwen3.8-27B-GGUF/"
+            else:
+                target_subpath = ""
             check_path = f"gdrive:ColabModelsCache/huggingface/hub/{target_subpath}"
             drive_check = subprocess.check_output(
                 ["rclone", "lsl", check_path],

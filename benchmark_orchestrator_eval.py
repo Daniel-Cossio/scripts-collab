@@ -212,14 +212,6 @@ def run_single_tier_benchmark(tier_id: str) -> dict:
     high_mem = tier_info["high_mem"]
     script_name = tier_info["script"]
 
-    print("\n" + "=" * 80)
-    print(f"🔬 INICIANDO EVALUACIÓN MULTI-TIER: Tier {tier_id} ({tier_info['name']})")
-    print(f"   Acelerador: {accelerator} | High-Mem: {high_mem} | Modelo: {tier_info['model_alias']}")
-    print("=" * 80)
-
-    initial_balance, _ = get_colab_balance()
-    t_start = time.time()
-    
     model_alias = tier_info["model_alias"]
     if str(tier_id) == "1":
         t1_opt = os.environ.get("COLAB_MODEL_TIER1")
@@ -233,6 +225,16 @@ def run_single_tier_benchmark(tier_id: str) -> dict:
             model_alias = "gemma4-abliterated:31b"
         elif t2_opt == "6":
             model_alias = "qwen3.8-27b:q4"
+        elif t2_opt == "7":
+            model_alias = "qwen4-35b-a3b:iq3"
+
+    print("\n" + "=" * 80)
+    print(f"🔬 INICIANDO EVALUACIÓN MULTI-TIER: Tier {tier_id} ({tier_info['name']})")
+    print(f"   Acelerador: {accelerator} | High-Mem: {high_mem} | Modelo: {model_alias}")
+    print("=" * 80)
+
+    initial_balance, _ = get_colab_balance()
+    t_start = time.time()
 
     result = {
         "tier_id": tier_id,
@@ -247,55 +249,76 @@ def run_single_tier_benchmark(tier_id: str) -> dict:
         "timestamps": {"start": t_start}
     }
 
+    attach_session = os.environ.get("BENCH_ATTACH_SESSION", "").strip()
+    if attach_session:
+        session_name = attach_session
+
     try:
-        # 1. Provisión de la VM
-        t0 = time.time()
-        new_cmd = ["colab", "new", "-s", session_name, "--gpu", accelerator]
-        if high_mem:
-            new_cmd.append("--high-mem")
-        print(f"⏳ [1/6] Provisionando VM con {' '.join(new_cmd)}...")
-        try:
-            colab_env = os.environ.copy()
-            colab_env["COLAB_CLI_ASSIGN_RETRIES"] = "3"
-            colab_env["COLAB_CLI_RETRY_BACKOFF"] = "10"
-            subprocess.run(new_cmd, check=True, env=colab_env, timeout=180)
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
-            print(f"⚠️ Acelerador {accelerator} no disponible actualmente en el pool: {e}")
-            result["status"] = "UNAVAILABLE"
-            result["error"] = f"GPU pool exhausted for {accelerator}: {e}"
-            return result
-            
-        t_provision = time.time() - t0
-        result["metrics"]["t_provision_sec"] = round(t_provision, 2)
-        print(f"   ✅ VM Provisionada en {t_provision:.2f}s")
+        if attach_session:
+            print(f"🔗 Re-enganchando sesión activa '{session_name}'...")
+            t_provision = float(os.environ.get("BENCH_T_PROVISION", "0"))
+            result["metrics"]["t_provision_sec"] = round(t_provision, 2)
+            gpu_info = subprocess.check_output(
+                ["colab", "exec", "-s", session_name, "--timeout", "30"],
+                input="import subprocess; print(subprocess.check_output(['nvidia-smi', '--query-gpu=name,memory.total,driver_version', '--format=csv,noheader'], text=True).strip())",
+                text=True,
+                timeout=45
+            ).strip()
+            result["metrics"]["gpu_hardware"] = gpu_info
+            print(f"   🎮 GPU Real: {gpu_info}")
+            t_load_start = float(os.environ.get("BENCH_T_LOAD_START", str(time.time())))
+            orig_bal = os.environ.get("BENCH_ORIG_BALANCE")
+            if orig_bal:
+                initial_balance = float(orig_bal)
+        else:
+            # 1. Provisión de la VM
+            t0 = time.time()
+            new_cmd = ["colab", "new", "-s", session_name, "--gpu", accelerator]
+            if high_mem:
+                new_cmd.append("--high-mem")
+            print(f"⏳ [1/6] Provisionando VM con {' '.join(new_cmd)}...")
+            try:
+                colab_env = os.environ.copy()
+                colab_env["COLAB_CLI_ASSIGN_RETRIES"] = "2"
+                colab_env["COLAB_CLI_RETRY_BACKOFF"] = "5"
+                subprocess.run(new_cmd, check=True, env=colab_env, timeout=180)
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+                print(f"⚠️ Acelerador {accelerator} no disponible actualmente en el pool: {e}")
+                result["status"] = "UNAVAILABLE"
+                result["error"] = f"GPU pool exhausted for {accelerator}: {e}"
+                return result
+                
+            t_provision = time.time() - t0
+            result["metrics"]["t_provision_sec"] = round(t_provision, 2)
+            print(f"   ✅ VM Provisionada en {t_provision:.2f}s")
 
-        # 2. Consultar GPU Real
-        print("🔍 [2/6] Verificando GPU en la VM...")
-        gpu_info = subprocess.check_output(
-            ["colab", "exec", "-s", session_name, "--timeout", "30"],
-            input="import subprocess; print(subprocess.check_output(['nvidia-smi', '--query-gpu=name,memory.total,driver_version', '--format=csv,noheader'], text=True).strip())",
-            text=True
-        ).strip()
-        result["metrics"]["gpu_hardware"] = gpu_info
-        print(f"   🎮 GPU Real: {gpu_info}")
+            # 2. Consultar GPU Real
+            print("🔍 [2/6] Verificando GPU en la VM...")
+            gpu_info = subprocess.check_output(
+                ["colab", "exec", "-s", session_name, "--timeout", "30"],
+                input="import subprocess; print(subprocess.check_output(['nvidia-smi', '--query-gpu=name,memory.total,driver_version', '--format=csv,noheader'], text=True).strip())",
+                text=True
+            ).strip()
+            result["metrics"]["gpu_hardware"] = gpu_info
+            print(f"   🎮 GPU Real: {gpu_info}")
 
-        # 3. Subir scripts a la VM
-        print("📤 [3/6] Transfiriendo rclone.conf y scripts a la VM...")
-        subprocess.run(["colab", "upload", "-s", session_name, str(RCLONE_CONF), "/content/rclone.conf"], check=True)
-        subprocess.run(["colab", "upload", "-s", session_name, str(BASE_DIR / "setup_drive_headless.py"), "/content/setup_drive_headless.py"], check=True)
-        subprocess.run(["colab", "upload", "-s", session_name, str(BASE_DIR / script_name), f"/content/{script_name}"], check=True)
+            # 3. Subir scripts a la VM
+            print("📤 [3/6] Transfiriendo rclone.conf y scripts a la VM...")
+            subprocess.run(["colab", "upload", "-s", session_name, str(RCLONE_CONF), "/content/rclone.conf"], check=True)
+            subprocess.run(["colab", "upload", "-s", session_name, str(BASE_DIR / "setup_drive_headless.py"), "/content/setup_drive_headless.py"], check=True)
+            subprocess.run(["colab", "upload", "-s", session_name, str(BASE_DIR / script_name), f"/content/{script_name}"], check=True)
 
-        # 4. Lanzar llama-server en background dentro de la VM
-        print(f"🚀 [4/6] Iniciando {script_name} y cargando modelo desde Drive...")
-        t_load_start = time.time()
-        tier1_val = os.environ.get("COLAB_MODEL_TIER1", "")
-        tier2_val = os.environ.get("COLAB_MODEL_TIER2", "")
-        ctx_tokens = tier_info['context_tokens']
-        if str(tier_id) == "1" and tier1_val == "5":
-            ctx_tokens = "65536"
-        elif str(tier_id) == "2" and tier2_val in ("5", "6"):
-            ctx_tokens = "32768"
-        launch_code = f"""
+            # 4. Lanzar llama-server en background dentro de la VM
+            print(f"🚀 [4/6] Iniciando {script_name} y cargando modelo desde Drive...")
+            t_load_start = time.time()
+            tier1_val = os.environ.get("COLAB_MODEL_TIER1", "")
+            tier2_val = os.environ.get("COLAB_MODEL_TIER2", "")
+            ctx_tokens = tier_info['context_tokens']
+            if str(tier_id) == "1" and tier1_val == "5":
+                ctx_tokens = "65536"
+            elif str(tier_id) == "2" and tier2_val in ("5", "6", "7"):
+                ctx_tokens = "32768"
+            launch_code = f"""
 import subprocess, os
 env = os.environ.copy()
 env["COLAB_CONTEXT_TOKENS"] = "{ctx_tokens}"
@@ -312,26 +335,42 @@ proc = subprocess.Popen(
 )
 print(f"PID:{{proc.pid}}")
 """
-        subprocess.check_output(["colab", "exec", "-s", session_name, "--timeout", "30"], input=launch_code, text=True)
+            subprocess.check_output(["colab", "exec", "-s", session_name, "--timeout", "30"], input=launch_code, text=True)
 
         # Esperar a que el servidor responda en http://localhost:8899/v1/models
         server_ready = False
-        max_wait_server = 750  # 12.5 minutos max para permitir lectura completa de modelos de hasta 28 GB desde Drive
+        max_wait_server = 2400  # 40 minutos max para permitir copia desde Drive y carga en VRAM/RAM
         start_wait = time.time()
         check_code = """
-import urllib.request, json
+import urllib.request, subprocess
 try:
     with urllib.request.urlopen("http://localhost:8899/v1/models", timeout=2) as resp:
         print("READY")
 except Exception as e:
-    print(f"WAITING: {e}")
+    ps = subprocess.run(["pgrep", "-f", "colab_tier"], capture_output=True, text=True)
+    if ps.returncode != 0:
+        print("DEAD")
+    else:
+        print(f"WAITING: {e}")
 """
         last_log_print = time.time()
         while time.time() - start_wait < max_wait_server:
             time.sleep(5)
-            probe = subprocess.check_output(["colab", "exec", "-s", session_name, "--timeout", "10"], input=check_code, text=True).strip()
+            try:
+                probe = subprocess.check_output(
+                    ["colab", "exec", "-s", session_name, "--timeout", "10"],
+                    input=check_code,
+                    text=True,
+                    timeout=25
+                ).strip()
+            except Exception as e_probe:
+                print(f"      [Aviso sonda @ {int(time.time() - start_wait)}s] {e_probe}")
+                continue
             if "READY" in probe:
                 server_ready = True
+                break
+            if "DEAD" in probe:
+                print("❌ Error: El proceso lanzador del servidor terminó prematuramente.")
                 break
             if time.time() - last_log_print > 25:
                 last_log_print = time.time()
@@ -339,7 +378,8 @@ except Exception as e:
                     tail = subprocess.check_output(
                         ["colab", "exec", "-s", session_name, "--timeout", "10"],
                         input="import subprocess; print(subprocess.check_output(['tail', '-n', '3', '/content/server.log'], text=True).strip())",
-                        text=True
+                        text=True,
+                        timeout=25
                     ).strip()
                     print(f"      [Cargando tensores @ {int(time.time() - start_wait)}s] {tail}")
                 except Exception:
@@ -358,14 +398,35 @@ except Exception as e:
         result["metrics"]["t_load_sec"] = round(t_load_done, 2)
         print(f"   ✅ llama-server listo en {t_load_done:.2f}s (Hit en Drive + VRAM)")
 
-        # Medir VRAM tras la carga
+        # Medir VRAM y RAM tras la carga
         vram_used = subprocess.check_output(
             ["colab", "exec", "-s", session_name, "--timeout", "10"],
             input="import subprocess; print(subprocess.check_output(['nvidia-smi', '--query-gpu=memory.used', '--format=csv,noheader'], text=True).strip())",
             text=True
         ).strip()
-        result["metrics"]["vram_used_after_load"] = vram_used
-        print(f"   🧠 VRAM Ocupada: {vram_used}")
+        vram_used_clean = vram_used.splitlines()[-1].strip() if vram_used else vram_used
+        result["metrics"]["vram_used_after_load"] = vram_used_clean
+        print(f"   🧠 VRAM Ocupada: {vram_used_clean}")
+
+        ram_used = subprocess.check_output(
+            ["colab", "exec", "-s", session_name, "--timeout", "10"],
+            input="import subprocess; print(subprocess.check_output(['free', '-m'], text=True).strip()); print('RSS_KIB:' + subprocess.check_output(['bash', '-c', 'ps -o rss= -C llama-server || echo 0'], text=True).strip())",
+            text=True,
+            timeout=25
+        ).strip()
+        for rline in ram_used.splitlines():
+            if rline.startswith("Mem:"):
+                parts = rline.split()
+                if len(parts) >= 3:
+                    result["metrics"]["ram_used_mib_after_load"] = int(parts[2])
+                    result["metrics"]["ram_total_mib"] = int(parts[1])
+                    print(f"   💾 RAM Ocupada: {parts[2]} MiB / {parts[1]} MiB")
+            elif rline.startswith("RSS_KIB:"):
+                rss_str = rline.split(":", 1)[1].strip()
+                if rss_str.isdigit() and int(rss_str) > 0:
+                    rss_mib = round(int(rss_str) / 1024, 1)
+                    result["metrics"]["llama_server_rss_mib"] = rss_mib
+                    print(f"   💾 llama-server RSS: {rss_mib} MiB")
 
         # 5. Delegar y Ejecutar Tarea de Benchmark Idéntica
         print("🎯 [5/6] Delegando tarea de benchmark idéntica al modelo...")
@@ -478,7 +539,7 @@ def main():
     parser = argparse.ArgumentParser(description="Multi-Tier Orchestration & Benchmark Evaluator")
     parser.add_argument("--tier", "-t", default="all", choices=["1", "2", "3", "4", "all"], help="Tier específico o 'all'")
     parser.add_argument("--model-tier1", default=os.environ.get("COLAB_MODEL_TIER1", "1"), help="Modelo para Tier 1 (1-5)")
-    parser.add_argument("--model-tier2", default=os.environ.get("COLAB_MODEL_TIER2", "1"), help="Modelo para Tier 2 (1-6)")
+    parser.add_argument("--model-tier2", default=os.environ.get("COLAB_MODEL_TIER2", "1"), help="Modelo para Tier 2 (1-7)")
     args = parser.parse_args()
 
     os.environ["COLAB_MODEL_TIER1"] = args.model_tier1

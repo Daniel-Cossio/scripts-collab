@@ -2,53 +2,29 @@ import asyncio
 import time
 from typing import Optional
 
+import pytest
+import pytest_asyncio
+
 
 class AsyncTokenBucket:
-    """An asynchronous token bucket rate limiter."""
+    """Async-safe Token Bucket rate limiter."""
 
-    def __init__(self, capacity: float, refill_rate: float):
-        """
-        Initialize the token bucket.
-
-        Args:
-            capacity: Maximum number of tokens the bucket can hold.
-            refill_rate: Number of tokens added per second.
-        """
-        if capacity <= 0:
-            raise ValueError("Capacity must be positive")
-        if refill_rate < 0:
-            raise ValueError("Refill rate must be non-negative")
-
-        self.capacity = capacity
-        self.refill_rate = refill_rate
-        self._tokens = capacity
-        self._last_refill = time.monotonic()
-        self._lock = asyncio.Lock()
+    def __init__(self, capacity: float, refill_rate: float) -> None:
+        self.capacity: float = capacity
+        self.refill_rate: float = refill_rate
+        self._tokens: float = capacity
+        self._last_refill: float = time.monotonic()
+        self._lock: asyncio.Lock = asyncio.Lock()
 
     def _refill(self) -> None:
-        """Refill tokens based on elapsed time. Must be called while holding the lock."""
+        """Add tokens based on elapsed time since last refill."""
         now = time.monotonic()
         elapsed = now - self._last_refill
-        if elapsed > 0:
-            tokens_to_add = elapsed * self.refill_rate
-            self._tokens = min(self.capacity, self._tokens + tokens_to_add)
-            self._last_refill = now
+        self._tokens = min(self.capacity, self._tokens + elapsed * self.refill_rate)
+        self._last_refill = now
 
     async def acquire(self, tokens: float = 1.0) -> bool:
-        """
-        Try to consume tokens immediately.
-
-        Args:
-            tokens: Number of tokens to consume.
-
-        Returns:
-            True if tokens were consumed, False otherwise.
-        """
-        if tokens <= 0:
-            return True
-        if tokens > self.capacity:
-            return False
-
+        """Try to consume tokens immediately. Returns True on success, False otherwise."""
         async with self._lock:
             self._refill()
             if self._tokens >= tokens:
@@ -56,23 +32,14 @@ class AsyncTokenBucket:
                 return True
             return False
 
-    async def wait_for_tokens(self, tokens: float = 1.0, timeout: Optional[float] = None) -> bool:
+    async def wait_for_tokens(
+        self, tokens: float = 1.0, timeout: Optional[float] = None
+    ) -> bool:
+        """Wait until enough tokens are available, then consume them.
+
+        Returns True if tokens were acquired, False if timeout expired.
         """
-        Wait asynchronously until enough tokens are available, then consume them.
-
-        Args:
-            tokens: Number of tokens to consume.
-            timeout: Maximum time to wait in seconds. None means wait indefinitely.
-
-        Returns:
-            True if tokens were consumed, False if timeout expired.
-        """
-        if tokens <= 0:
-            return True
-        if tokens > self.capacity:
-            return False
-
-        deadline = None
+        deadline: Optional[float] = None
         if timeout is not None:
             deadline = time.monotonic() + timeout
 
@@ -83,119 +50,125 @@ class AsyncTokenBucket:
                     self._tokens -= tokens
                     return True
 
-                # Calculate how long to wait for enough tokens
-                needed = tokens - self._tokens
-                if self.refill_rate <= 0:
-                    # No refill, so we can never get enough tokens
-                    if deadline is not None:
-                        # Wait until timeout
-                        remaining = deadline - time.monotonic()
-                        if remaining > 0:
-                            await asyncio.sleep(remaining)
-                        return False
-                    else:
-                        # Wait forever (but this will hang)
-                        await asyncio.sleep(0.1)
-                        continue
+            # Calculate how long to wait before retrying
+            # Tokens needed: tokens - current_tokens
+            # Time needed: (tokens - current_tokens) / refill_rate
+            async with self._lock:
+                deficit = tokens - self._tokens
+            wait_time = deficit / self.refill_rate if self.refill_rate > 0 else 0.0
 
-                wait_time = needed / self.refill_rate
-
-                if deadline is not None:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        return False
-                    wait_time = min(wait_time, remaining)
-
-            # Sleep outside the lock to allow other tasks to proceed
-            if wait_time > 0:
-                await asyncio.sleep(wait_time)
+            # Cap the wait time to avoid sleeping too long
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                wait_time = min(wait_time, remaining)
             else:
-                # Small sleep to avoid busy waiting
-                await asyncio.sleep(0.001)
+                # Cap at a reasonable interval to stay responsive
+                wait_time = min(wait_time, 0.05)
+
+            await asyncio.sleep(wait_time)
 
 
-import pytest
+# ---------------------------------------------------------------------------
+# Test suite
+# ---------------------------------------------------------------------------
+
+pytest_plugins = ("pytest_asyncio",)
+
+
+@pytest.fixture
+def bucket() -> AsyncTokenBucket:
+    """Create a bucket with capacity=10, refill_rate=5 tokens/sec."""
+    return AsyncTokenBucket(capacity=10, refill_rate=5)
 
 
 @pytest.mark.asyncio
-async def test_immediate_acquire_succeeds_when_tokens_available():
-    """Test that acquire succeeds when tokens are available."""
-    bucket = AsyncTokenBucket(capacity=10, refill_rate=1.0)
-    result = await bucket.acquire(5)
+async def test_immediate_acquire_succeeds(bucket: AsyncTokenBucket) -> None:
+    """Immediate acquire succeeds when tokens are available."""
+    result = await bucket.acquire(3)
     assert result is True
-    # Should have 5 tokens left
-    result = await bucket.acquire(5)
+    # Internal state should reflect consumed tokens
+    async with bucket._lock:
+        bucket._refill()
+        assert bucket._tokens >= 6.5  # 10 - 3 = 7, allow small timing drift
+
+
+@pytest.mark.asyncio
+async def test_immediate_acquire_fails_when_exhausted() -> None:
+    """Immediate acquire fails when tokens are exhausted."""
+    bucket = AsyncTokenBucket(capacity=2, refill_rate=0.1)
+    assert await bucket.acquire(2) is True
+    assert await bucket.acquire(1) is False
+
+
+@pytest.mark.asyncio
+async def test_tokens_refill_over_time() -> None:
+    """Tokens refill correctly over time."""
+    bucket = AsyncTokenBucket(capacity=5, refill_rate=10)  # 10 tokens/sec
+    # Drain all tokens
+    assert await bucket.acquire(5) is True
+    assert await bucket.acquire(1) is False
+
+    # Wait 0.3 seconds -> should refill ~3 tokens
+    await asyncio.sleep(0.3)
+
+    assert await bucket.acquire(2) is True
+    # Should have ~1 token left (3 refilled - 2 consumed)
+    assert await bucket.acquire(0.5) is True
+
+
+@pytest.mark.asyncio
+async def test_wait_for_tokens_succeeds_after_refill() -> None:
+    """wait_for_tokens successfully waits and acquires when tokens refill."""
+    bucket = AsyncTokenBucket(capacity=1, refill_rate=10)  # 10 tokens/sec
+    # Drain the bucket
+    assert await bucket.acquire(1) is True
+
+    # Wait for tokens - should succeed within ~0.1s (need 1 token at 10/sec)
+    start = time.monotonic()
+    result = await bucket.wait_for_tokens(1, timeout=2.0)
+    elapsed = time.monotonic() - start
+
     assert result is True
-    # Should have 0 tokens left
-    result = await bucket.acquire(1)
+    assert elapsed < 1.0  # Should not take the full timeout
+
+
+@pytest.mark.asyncio
+async def test_wait_for_tokens_timeout() -> None:
+    """wait_for_tokens returns False on timeout."""
+    bucket = AsyncTokenBucket(capacity=1, refill_rate=0.5)  # Very slow refill
+    # Drain the bucket
+    assert await bucket.acquire(1) is True
+
+    # Try to wait for 5 tokens with a short timeout - should fail
+    start = time.monotonic()
+    result = await bucket.wait_for_tokens(5, timeout=0.2)
+    elapsed = time.monotonic() - start
+
     assert result is False
+    assert elapsed < 0.5  # Should return close to the timeout
 
 
 @pytest.mark.asyncio
-async def test_immediate_acquire_fails_when_tokens_exhausted():
-    """Test that acquire fails when tokens are exhausted."""
-    bucket = AsyncTokenBucket(capacity=5, refill_rate=0.0)
-    # Consume all tokens
-    for _ in range(5):
+async def test_concurrent_tasks_acquire_safely() -> None:
+    """Concurrent tasks acquiring tokens safely without over-allocation."""
+    capacity = 10
+    bucket = AsyncTokenBucket(capacity=capacity, refill_rate=0)  # No refill
+
+    success_count = 0
+    lock = asyncio.Lock()
+
+    async def try_acquire() -> None:
+        nonlocal success_count
         result = await bucket.acquire(1)
-        assert result is True
-    # Should fail now
-    result = await bucket.acquire(1)
-    assert result is False
+        if result:
+            async with lock:
+                success_count += 1
 
+    # Launch more tasks than capacity
+    tasks = [asyncio.create_task(try_acquire()) for _ in range(20)]
+    await asyncio.gather(*tasks)
 
-@pytest.mark.asyncio
-async def test_tokens_refill_correctly_over_time():
-    """Test that tokens refill correctly over time."""
-    bucket = AsyncTokenBucket(capacity=10, refill_rate=10.0)
-    # Consume all tokens
-    for _ in range(10):
-        await bucket.acquire(1)
-    # Wait for refill (1 second should add 10 tokens)
-    await asyncio.sleep(1.1)
-    # Should be able to acquire tokens again
-    result = await bucket.acquire(5)
-    assert result is True
-
-
-@pytest.mark.asyncio
-async def test_wait_for_tokens_successfully_waits_and_acquires():
-    """Test that wait_for_tokens waits and acquires when refilled."""
-    bucket = AsyncTokenBucket(capacity=5, refill_rate=10.0)
-    # Consume all tokens
-    for _ in range(5):
-        await bucket.acquire(1)
-    # Wait for tokens with a timeout
-    result = await bucket.wait_for_tokens(3, timeout=2.0)
-    assert result is True
-
-
-@pytest.mark.asyncio
-async def test_wait_for_tokens_returns_false_on_timeout():
-    """Test that wait_for_tokens returns False on timeout."""
-    bucket = AsyncTokenBucket(capacity=5, refill_rate=0.1)
-    # Consume all tokens
-    for _ in range(5):
-        await bucket.acquire(1)
-    # Try to wait for more tokens than can be refilled in the timeout
-    result = await bucket.wait_for_tokens(10, timeout=0.5)
-    assert result is False
-
-
-@pytest.mark.asyncio
-async def test_concurrent_tasks_acquiring_tokens_safely():
-    """Test that concurrent tasks can safely acquire tokens."""
-    bucket = AsyncTokenBucket(capacity=10, refill_rate=100.0)
-
-    async def worker(worker_id: int) -> bool:
-        return await bucket.acquire(1)
-
-    # Launch multiple concurrent tasks
-    tasks = [worker(i) for i in range(20)]
-    results = await asyncio.gather(*tasks)
-
-    # With capacity 10 and high refill rate, some should succeed
-    # At least the first 10 should succeed immediately
-    successful = sum(1 for r in results if r)
-    assert successful >= 10
-    assert successful <= 20
+    # Exactly `capacity` tasks should have succeeded
+    assert success_count == capacity
