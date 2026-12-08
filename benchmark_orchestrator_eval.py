@@ -219,6 +219,8 @@ def run_single_tier_benchmark(tier_id: str) -> dict:
             model_alias = "gemma4-coder:12b"
         elif t1_opt == "5":
             model_alias = "qwen3.8-27b:iq2"
+        elif t1_opt == "6":
+            model_alias = "qwen4-35b-a3b-uncensored:iq2"
     elif str(tier_id) == "2":
         t2_opt = os.environ.get("COLAB_MODEL_TIER2")
         if t2_opt == "5":
@@ -292,15 +294,26 @@ def run_single_tier_benchmark(tier_id: str) -> dict:
             result["metrics"]["t_provision_sec"] = round(t_provision, 2)
             print(f"   ✅ VM Provisionada en {t_provision:.2f}s")
 
-            # 2. Consultar GPU Real
-            print("🔍 [2/6] Verificando GPU en la VM...")
-            gpu_info = subprocess.check_output(
+            # 2. Consultar GPU Real y Memoria RAM/Disco inicial
+            print("🔍 [2/6] Verificando GPU y RAM en la VM...")
+            hw_info = subprocess.check_output(
                 ["colab", "exec", "-s", session_name, "--timeout", "30"],
-                input="import subprocess; print(subprocess.check_output(['nvidia-smi', '--query-gpu=name,memory.total,driver_version', '--format=csv,noheader'], text=True).strip())",
+                input=(
+                    "import subprocess\n"
+                    "print('GPU:' + subprocess.check_output(['nvidia-smi', '--query-gpu=name,memory.total,driver_version', '--format=csv,noheader'], text=True).strip())\n"
+                    "print('FREE_H:\\n' + subprocess.check_output(['free', '-h'], text=True).strip())\n"
+                    "print('NVIDIA_SMI:\\n' + subprocess.check_output(['nvidia-smi'], text=True).strip())\n"
+                ),
                 text=True
             ).strip()
+            gpu_info = ""
+            for hline in hw_info.splitlines():
+                if hline.startswith("GPU:"):
+                    gpu_info = hline.split(":", 1)[1].strip()
             result["metrics"]["gpu_hardware"] = gpu_info
+            result["metrics"]["vm_hw_before_load"] = hw_info
             print(f"   🎮 GPU Real: {gpu_info}")
+            print(hw_info)
 
             # 3. Subir scripts a la VM
             print("📤 [3/6] Transfiriendo rclone.conf y scripts a la VM...")
@@ -316,6 +329,8 @@ def run_single_tier_benchmark(tier_id: str) -> dict:
             ctx_tokens = tier_info['context_tokens']
             if str(tier_id) == "1" and tier1_val == "5":
                 ctx_tokens = "65536"
+            elif str(tier_id) == "1" and tier1_val == "6":
+                ctx_tokens = "32768"
             elif str(tier_id) == "2" and tier2_val in ("5", "6", "7"):
                 ctx_tokens = "32768"
             launch_code = f"""
@@ -386,12 +401,12 @@ except Exception as e:
                     pass
 
         if not server_ready:
-            print("❌ Error: llama-server no alcanzó el estado READY dentro del tiempo límite.")
+            print("❌ Error: llama-server no alcanzó el estado READY.")
             # Obtener tail del log
-            log_tail = subprocess.check_output(["colab", "exec", "-s", session_name, "--timeout", "10"], input="import subprocess; print(subprocess.check_output(['tail', '-n', '25', '/content/server.log'], text=True))", text=True)
+            log_tail = subprocess.check_output(["colab", "exec", "-s", session_name, "--timeout", "10"], input="import subprocess; print(subprocess.check_output(['tail', '-n', '60', '/content/server.log'], text=True))", text=True)
             print(f"   Log del servidor:\n{log_tail}")
             result["status"] = "FAILED"
-            result["error"] = f"Server startup timeout. Log:\n{log_tail}"
+            result["error"] = f"Server startup failed/timeout. Log:\n{log_tail}"
             return result
 
         t_load_done = time.time() - t_load_start
@@ -538,7 +553,7 @@ print(json.dumps({{
 def main():
     parser = argparse.ArgumentParser(description="Multi-Tier Orchestration & Benchmark Evaluator")
     parser.add_argument("--tier", "-t", default="all", choices=["1", "2", "3", "4", "all"], help="Tier específico o 'all'")
-    parser.add_argument("--model-tier1", default=os.environ.get("COLAB_MODEL_TIER1", "1"), help="Modelo para Tier 1 (1-5)")
+    parser.add_argument("--model-tier1", default=os.environ.get("COLAB_MODEL_TIER1", "1"), help="Modelo para Tier 1 (1-6)")
     parser.add_argument("--model-tier2", default=os.environ.get("COLAB_MODEL_TIER2", "1"), help="Modelo para Tier 2 (1-7)")
     args = parser.parse_args()
 

@@ -113,6 +113,14 @@ if len(sys.argv) > 1:
                 "file": "UD-IQ3_S/Qwen4-35B-A3B-UD-IQ3_S-00002-of-00002.gguf"
             }
         ]
+    elif arg in ("qwen4_t1", "qwen4-t1"):
+        MODELS_TO_DOWNLOAD = [
+            {
+                "tier": "Tier 1 (T4 - Qwen 4 35B-A3B Uncensored AD-IQ2_XXS)",
+                "repo": "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF",
+                "file": "Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS.gguf"
+            }
+        ]
     elif arg in ("3,4", "3-4", "heavy", "big", "grandes"):
         MODELS_TO_DOWNLOAD = [
             {
