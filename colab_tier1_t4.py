@@ -108,9 +108,9 @@ CATALOGO_MODELOS = {
         "repo": "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF",
         "file": "Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS.gguf",
         "alias": "qwen4-35b-a3b-uncensored:iq2",
-        "desc": "⚡ Qwen 4 35B-A3B Uncensored AD-IQ2_XXS (b12977 / 32k ctx - Tier 1 T4)",
-        "context": "32768",
-        "extra_args": ["-ot", ".*per_layer.*=CPU"]
+        "desc": "⚡ Qwen 4 35B-A3B Uncensored AD-IQ2_XXS (b13132 MoE Cache / 128k ctx - Tier 1 T4)",
+        "context": "131072",
+        "extra_args": ["-ot", ".*per_layer.*=CPU", "-cmoe", "--moe-cache-mib", "4096"]
     }
 }
 
@@ -170,7 +170,7 @@ if not Path("/usr/local/bin/cloudflared").exists():
 # 4. Descargar Binarios Precompilados Oficiales de llama-server + CUDA Runtime
 # ------------------------------------------------------------------------------
 print("📦 3/4 Verificando motor de inferencia llama.cpp con CUDA 12.8...")
-LLAMA_TAG = os.environ.get("LLAMA_TAG", "b12977")
+LLAMA_TAG = os.environ.get("LLAMA_TAG", "b13132")
 BIN_URL = f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_TAG}/llama-{LLAMA_TAG}-bin-ubuntu-cuda-12.8-x64.tar.gz"
 CUDA_URL = f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_TAG}/cudart-llama-{LLAMA_TAG}-bin-ubuntu-cuda-12.8-x64.tar.gz"
 
@@ -192,6 +192,16 @@ compat_dirs = glob.glob("/usr/local/cuda*/compat")
 nvidia_dirs = ["/opt/llama", "/usr/lib64-nvidia", "/usr/local/cuda/lib64"] + compat_dirs
 os.environ["LD_LIBRARY_PATH"] = ":".join(nvidia_dirs) + ":" + os.environ.get("LD_LIBRARY_PATH", "")
 os.environ["PATH"] = f"/opt/llama:{os.environ.get('PATH', '')}"
+
+try:
+    moe_flags_out = subprocess.check_output(
+        "/opt/llama/llama-server --help | grep -i moe || true",
+        shell=True, text=True
+    ).strip()
+    if moe_flags_out:
+        print("🧩 Flags MoE detectados en llama-server:\n" + moe_flags_out, flush=True)
+except Exception:
+    pass
 
 # ------------------------------------------------------------------------------
 # 6. Lanzar llama-server con Aceleración GPU Real (Puerto 8899)
@@ -221,27 +231,43 @@ if USE_GOOGLE_DRIVE_CACHE and ARCHIVO_MODELO and "HF_HOME" in os.environ:
                     model_local_path = str(cand)
                     break
 
-# Si el modelo está en Drive FUSE y rclone está disponible, copiar a NVMe local en paralelo (evita latencia FUSE/mmap)
+# Si el modelo está en Drive FUSE y rclone está disponible, copiar únicamente ARCHIVO_MODELO (o sus shards) a NVMe local
 if model_local_path and model_local_path.startswith("/content/drive/MyDrive/"):
     cand_path = Path(model_local_path)
     local_stage_dir = Path("/content/local_models") / cand_path.parent.name
     local_stage_file = local_stage_dir / cand_path.name
     if not local_stage_file.exists():
-        rel_dir = cand_path.parent.relative_to(Path("/content/drive/MyDrive"))
-        remote_dir = f"gdrive:{rel_dir}"
         local_stage_dir.mkdir(parents=True, exist_ok=True)
-        print(f"📥 Copiando modelo desde Drive a NVMe local ({remote_dir} -> {local_stage_dir})...", flush=True)
+        files_to_copy = [cand_path]
+        m_split = re.search(r"-(\d{5})-of-(\d{5})\.gguf$", cand_path.name)
+        if m_split:
+            total_shards = int(m_split.group(2))
+            files_to_copy = [
+                cand_path.parent / re.sub(r"-\d{5}-of-\d{5}\.gguf$", f"-{idx:05d}-of-{total_shards:05d}.gguf", cand_path.name)
+                for idx in range(1, total_shards + 1)
+            ]
         t_cp = time.time()
-        res_cp = subprocess.run([
-            "rclone", "copy", remote_dir, str(local_stage_dir),
-            "--transfers", "2", "--multi-thread-streams", "2", "--buffer-size", "128M",
-            "--stats", "15s", "--stats-one-line", "-v"
-        ])
-        if res_cp.returncode == 0 and local_stage_file.exists():
+        all_ok = True
+        for src_file in files_to_copy:
+            dst_file = local_stage_dir / src_file.name
+            if dst_file.exists():
+                continue
+            rel_file = src_file.relative_to(Path("/content/drive/MyDrive"))
+            remote_file = f"gdrive:{rel_file}"
+            print(f"📥 Copiando {src_file.name} desde Drive a NVMe local ({remote_file} -> {dst_file})...", flush=True)
+            res_cp = subprocess.run([
+                "rclone", "copyto", remote_file, str(dst_file),
+                "--transfers", "4", "--buffer-size", "64M",
+                "--stats", "15s", "--stats-one-line", "-v"
+            ])
+            if res_cp.returncode != 0 or not dst_file.exists():
+                all_ok = False
+                break
+        if all_ok and local_stage_file.exists():
             print(f"   ✅ Copia a NVMe local completada en {time.time() - t_cp:.1f}s", flush=True)
             model_local_path = str(local_stage_file)
         else:
-            print("   ⚠️ Falló copia paralela a NVMe; usando montaje FUSE directo.", flush=True)
+            print("   ⚠️ Falló copia a NVMe; usando montaje FUSE directo.", flush=True)
     else:
         model_local_path = str(local_stage_file)
 
@@ -322,7 +348,7 @@ def launch_and_wait(cmd):
                 print(f"   ✅ Descarga completada desde Hugging Face en {seg_descarga:.1f}s", flush=True)
 
         # 3. Detección de carga de capas en GPU, buffers y KV Cache
-        if any(k in line for k in ["ggml_cuda", "offloaded", "load_tensors", "compute buffer", "kv self size", "fit"]):
+        if any(k in line for k in ["ggml_cuda", "offloaded", "load_tensors", "compute buffer", "kv self size", "fit", "moe", "cache"]):
             print(f"   🚀 {line_clean}", flush=True)
 
         # 4. Extracción de métrica interna de carga de llama.cpp (ms)

@@ -330,9 +330,10 @@ def run_single_tier_benchmark(tier_id: str) -> dict:
             if str(tier_id) == "1" and tier1_val == "5":
                 ctx_tokens = "65536"
             elif str(tier_id) == "1" and tier1_val == "6":
-                ctx_tokens = "32768"
+                ctx_tokens = os.environ.get("COLAB_CONTEXT_TOKENS", "131072")
             elif str(tier_id) == "2" and tier2_val in ("5", "6", "7"):
                 ctx_tokens = "32768"
+            extra_llama_args = os.environ.get("COLAB_LLAMA_EXTRA_ARGS", "")
             launch_code = f"""
 import subprocess, os
 env = os.environ.copy()
@@ -341,6 +342,8 @@ if "{tier1_val}":
     env["COLAB_MODEL_TIER1"] = "{tier1_val}"
 if "{tier2_val}":
     env["COLAB_MODEL_TIER2"] = "{tier2_val}"
+if {repr(extra_llama_args)}:
+    env["COLAB_LLAMA_EXTRA_ARGS"] = {repr(extra_llama_args)}
 proc = subprocess.Popen(
     ["python3", "-u", "/content/{script_name}"],
     stdout=open("/content/server.log", "w"),
@@ -350,6 +353,7 @@ proc = subprocess.Popen(
 )
 print(f"PID:{{proc.pid}}")
 """
+            result["metrics"]["context_tokens"] = int(ctx_tokens)
             subprocess.check_output(["colab", "exec", "-s", session_name, "--timeout", "30"], input=launch_code, text=True)
 
         # Esperar a que el servidor responda en http://localhost:8899/v1/models
