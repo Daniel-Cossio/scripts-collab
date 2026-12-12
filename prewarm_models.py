@@ -133,6 +133,19 @@ if len(sys.argv) > 1:
                 "file": "Qwen4-35B-A3B-Cyber-GSQ-RCO-IQ3_XXS-00002-of-00002.gguf"
             }
         ]
+    elif arg in ("qwen4_t3", "qwen4-t3"):
+        MODELS_TO_DOWNLOAD = [
+            {
+                "tier": "Tier 3 (A100 40GB - Qwen4 35B-A3B Abliterated UD-Q4_K_XL Shard 1/2)",
+                "repo": "SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+                "file": "UD-Q4_K_XL/Qwen4-35B-A3B-abliterated-UD-Q4_K_XL-00001-of-00002.gguf"
+            },
+            {
+                "tier": "Tier 3 (A100 40GB - Qwen4 35B-A3B Abliterated UD-Q4_K_XL Shard 2/2)",
+                "repo": "SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+                "file": "UD-Q4_K_XL/Qwen4-35B-A3B-abliterated-UD-Q4_K_XL-00002-of-00002.gguf"
+            }
+        ]
     elif arg in ("3,4", "3-4", "heavy", "big", "grandes"):
         MODELS_TO_DOWNLOAD = [
             {

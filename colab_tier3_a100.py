@@ -8,10 +8,27 @@ import re
 import os
 import sys
 import glob
+import shutil
 from pathlib import Path
 
 # Registro del instante exacto de inicio del script
 T_SCRIPT_GLOBAL_START = time.time()
+
+def _load_drive_api_fast():
+    candidates = [
+        Path("/content/drive_api_fast.py"),
+        Path("/content/scripts-collab/drive_api_fast.py"),
+    ]
+    if "__file__" in globals():
+        candidates.append(Path(__file__).resolve().parent / "drive_api_fast.py")
+    spec_file = next((p for p in candidates if p.exists()), None)
+    if spec_file and str(spec_file.parent) not in sys.path:
+        sys.path.insert(0, str(spec_file.parent))
+    try:
+        import drive_api_fast
+        return drive_api_fast
+    except Exception:
+        return None
 
 # ------------------------------------------------------------------------------
 # 0. Selector de Modelos Tier 3 (Optimizados para 40GB y 80GB VRAM)
@@ -19,35 +36,19 @@ T_SCRIPT_GLOBAL_START = time.time()
 MODELO_ELEGIDO = os.environ.get("COLAB_MODEL_TIER3", "1")
 
 # Interruptor de Persistencia en Google Drive (Caché Permanente de Modelos GGUF)
-# Si es True: monta Drive y almacena la caché de Hugging Face en tu Google Drive personal
-# Si es False: descarga en disco local efímero de Colab (/root/.cache/huggingface)
+# Si es True: descarga desde Drive API v3 (8 streams Range) si existe rclone.conf, o usa /content/drive en Colab interactivo
+# Si es False: descarga directa desde Hugging Face a disco local efímero
 USE_GOOGLE_DRIVE_CACHE = os.environ.get("USE_GOOGLE_DRIVE_CACHE", "1").lower() in ("1", "true", "yes")
+_DRIVE_API_MOD = _load_drive_api_fast() if USE_GOOGLE_DRIVE_CACHE else None
+_DRIVE_CONF_PATH = _DRIVE_API_MOD.find_rclone_conf() if _DRIVE_API_MOD else None
 
 if USE_GOOGLE_DRIVE_CACHE:
     drive_mount_path = Path("/content/drive")
     my_drive = drive_mount_path / "MyDrive"
 
-    # 1. Si existe rclone.conf (entorno headless / CLI), usar Rclone directamente sin bloquear TTY
-    if not my_drive.exists() and (Path("/root/.config/rclone/rclone.conf").exists() or Path("/content/rclone.conf").exists()):
-        try:
-            candidates = [
-                Path("/content/setup_drive_headless.py"),
-                Path("/content/scripts-collab/setup_drive_headless.py")
-            ]
-            if "__file__" in globals():
-                candidates.append(Path(__file__).resolve().parent / "setup_drive_headless.py")
-            spec_file = next((p for p in candidates if p.exists()), None)
-            if spec_file:
-                import sys
-                if str(spec_file.parent) not in sys.path:
-                    sys.path.insert(0, str(spec_file.parent))
-                import setup_drive_headless
-                setup_drive_headless.ensure_drive_mounted()
-        except Exception as e:
-            print(f"⚠️ Error en montaje headless de Drive: {e}")
-
-    # 2. Solo intentar montaje nativo si NO existe rclone y estamos en entorno interactivo
-    if not my_drive.exists() and sys.stdin.isatty():
+    if _DRIVE_API_MOD and _DRIVE_CONF_PATH:
+        print(f"✅ Drive API v3 headless lista (8 streams HTTP Range, sin rclone/FUSE) usando {_DRIVE_CONF_PATH}")
+    elif not my_drive.exists() and sys.stdin.isatty():
         try:
             from google.colab import drive
             print("\n💾 Intentando conectar Google Drive nativo...")
@@ -60,9 +61,8 @@ if USE_GOOGLE_DRIVE_CACHE:
         hf_cache_dir.mkdir(parents=True, exist_ok=True)
         os.environ["HF_HOME"] = str(hf_cache_dir)
         print(f"✅ Google Drive conectado: Caché HF persistente en {hf_cache_dir}")
-        print("   (Si el modelo ya fue descargado previamente, iniciará de inmediato sin descargar)")
-    else:
-        print("⚠️ No se pudo montar Google Drive. Usando almacenamiento efímero local.")
+    elif not (_DRIVE_API_MOD and _DRIVE_CONF_PATH):
+        print("⚠️ No se encontró rclone.conf ni montaje Drive. Usando fallback Hugging Face local.")
         USE_GOOGLE_DRIVE_CACHE = False
 
 
@@ -97,6 +97,14 @@ CATALOGO_MODELOS = {
         "alias": "deepseek-r1-70b:uncensored",
         "desc": "🧠 DeepSeek-R1 Distill Llama 70B Abliterated (Denso / Q3_K_M / 64k ctx)",
         "context": "65536"
+    },
+    "5": {
+        "repo": "SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+        "file": "UD-Q4_K_XL/Qwen4-35B-A3B-abliterated-UD-Q4_K_XL-00001-of-00002.gguf",
+        "alias": "qwen4-35b-a3b-abliterated:q4xl",
+        "desc": "⚡ Qwen4 35B-A3B Abliterated UD-Q4_K_XL (b13132 / 512k ctx - Tier 3 A100 40GB)",
+        "context": "524288",
+        "extra_args": ["-ot", ".*per_layer.*=CPU"]
     }
 }
 
@@ -156,7 +164,7 @@ if not Path("/usr/local/bin/cloudflared").exists():
 # 4. Descargar Binarios Precompilados Oficiales de llama-server + CUDA Runtime
 # ------------------------------------------------------------------------------
 print("📦 3/4 Verificando motor de inferencia llama.cpp con CUDA 12.8...")
-LLAMA_TAG = "b12015"
+LLAMA_TAG = os.environ.get("LLAMA_TAG", "b13132")
 BIN_URL = f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_TAG}/llama-{LLAMA_TAG}-bin-ubuntu-cuda-12.8-x64.tar.gz"
 CUDA_URL = f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_TAG}/cudart-llama-{LLAMA_TAG}-bin-ubuntu-cuda-12.8-x64.tar.gz"
 
@@ -182,10 +190,113 @@ os.environ["PATH"] = f"/opt/llama:{os.environ.get('PATH', '')}"
 # ------------------------------------------------------------------------------
 # 6. Lanzar llama-server con Aceleración GPU Real (Puerto 8899)
 # ------------------------------------------------------------------------------
+Path("/tmp/llama_slots").mkdir(parents=True, exist_ok=True)
+
+# Resolver modelo en Google Drive (vía Drive API v3 con 8 streams Range, sin rclone) o montaje nativo
+model_local_path = None
+if USE_GOOGLE_DRIVE_CACHE and ARCHIVO_MODELO:
+    if _DRIVE_API_MOD and _DRIVE_CONF_PATH:
+        model_local_path = _DRIVE_API_MOD.download_model_files(
+            repo_id=REPO_MODELO,
+            archivo_modelo=ARCHIVO_MODELO,
+            local_base_dir="/content/local_models",
+            conf_path=_DRIVE_CONF_PATH,
+        )
+
+    if not model_local_path and "HF_HOME" in os.environ:
+        repo_base = REPO_MODELO.split(":")[0]
+        repo_snapshots = Path(os.environ["HF_HOME"]) / "hub" / f"models--{repo_base.replace('/', '--')}" / "snapshots"
+        if repo_snapshots.exists():
+            for snap_dir in sorted(repo_snapshots.iterdir(), reverse=True):
+                cand = snap_dir / ARCHIVO_MODELO
+                if cand.exists() and cand.stat().st_size > 1024 * 1024:
+                    m_split = re.search(r"-(\d{5})-of-(\d{5})\.gguf$", cand.name)
+                    if m_split:
+                        total_shards = int(m_split.group(2))
+                        all_shards_ok = all(
+                            (cand.parent / re.sub(r"-\d{5}-of-\d{5}\.gguf$", f"-{idx:05d}-of-{total_shards:05d}.gguf", cand.name)).exists()
+                            for idx in range(1, total_shards + 1)
+                        )
+                        if all_shards_ok:
+                            model_local_path = str(cand)
+                            break
+                    else:
+                        model_local_path = str(cand)
+                        break
+
+    if model_local_path and model_local_path.startswith("/content/drive/MyDrive/"):
+        cand_path = Path(model_local_path)
+        local_stage_dir = Path("/content/local_models") / cand_path.parent.name
+        local_stage_file = local_stage_dir / cand_path.name
+        m_split = re.search(r"-(\d{5})-of-(\d{5})\.gguf$", cand_path.name)
+        if m_split:
+            total_shards = int(m_split.group(2))
+            files_to_copy = [
+                re.sub(r"-\d{5}-of-\d{5}\.gguf$", f"-{idx:05d}-of-{total_shards:05d}.gguf", cand_path.name)
+                for idx in range(1, total_shards + 1)
+            ]
+        else:
+            files_to_copy = [cand_path.name]
+
+        if not all((local_stage_dir / fname).exists() for fname in files_to_copy):
+            local_stage_dir.mkdir(parents=True, exist_ok=True)
+            print(f"📥 Copiando {len(files_to_copy)} archivo(s) del modelo desde montaje Drive a NVMe local ({local_stage_dir})...", flush=True)
+            t_cp = time.time()
+            all_ok = True
+            for fname in files_to_copy:
+                dest_file = local_stage_dir / fname
+                if dest_file.exists():
+                    continue
+                try:
+                    shutil.copy2(cand_path.parent / fname, dest_file)
+                except Exception:
+                    all_ok = False
+                    break
+            if all_ok and local_stage_file.exists():
+                print(f"   ✅ Copia a NVMe local completada en {time.time() - t_cp:.1f}s", flush=True)
+                model_local_path = str(local_stage_file)
+            else:
+                print("   ⚠️ Falló copia a NVMe; usando montaje FUSE directo.", flush=True)
+        else:
+            model_local_path = str(local_stage_file)
+
+# Fallback rápido a NVMe local vía huggingface_hub si no está en Drive (si falla, llama-server -hf)
+if not model_local_path and ARCHIVO_MODELO:
+    try:
+        repo_base = REPO_MODELO.split(":")[0]
+        local_dl_dir = Path("/content/local_models") / repo_base.replace("/", "--")
+        local_dl_dir.mkdir(parents=True, exist_ok=True)
+        m_split = re.search(r"-(\d{5})-of-(\d{5})\.gguf$", ARCHIVO_MODELO)
+        if m_split:
+            total_shards = int(m_split.group(2))
+            files_to_dl = [
+                re.sub(r"-\d{5}-of-\d{5}\.gguf$", f"-{idx:05d}-of-{total_shards:05d}.gguf", ARCHIVO_MODELO)
+                for idx in range(1, total_shards + 1)
+            ]
+        else:
+            files_to_dl = [ARCHIVO_MODELO]
+
+        local_target_file = local_dl_dir / ARCHIVO_MODELO
+        if not all((local_dl_dir / f).exists() for f in files_to_dl):
+            print(f"📥 Descargando {len(files_to_dl)} archivo(s) directamente a NVMe local ({local_dl_dir})...", flush=True)
+            try:
+                from huggingface_hub import hf_hub_download
+            except ImportError:
+                subprocess.run("pip install -q huggingface_hub", shell=True, check=True)
+                from huggingface_hub import hf_hub_download
+            os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
+            for fname in files_to_dl:
+                if not (local_dl_dir / fname).exists():
+                    print(f"   ⬇️ Descargando {fname}...", flush=True)
+                    hf_hub_download(repo_id=repo_base, filename=fname, local_dir=str(local_dl_dir))
+        if all((local_dl_dir / f).exists() for f in files_to_dl):
+            model_local_path = str(local_target_file)
+    except Exception as exc_hf:
+        print(f"⚠️ Fallback hf_hub_download falló ({exc_hf}); delegando descarga a llama-server -hf.", flush=True)
+
 print(f"\n⚙️  4/4 Iniciando llama-server ({ALIAS_MODELO}) con {CONTEXT_TOKENS} tokens...")
 server_cmd = [
     "/opt/llama/llama-server",
-    "-hf", REPO_MODELO,
     "--alias", ALIAS_MODELO,
     "--host", "0.0.0.0",
     "--port", "8899",
@@ -198,12 +309,26 @@ server_cmd = [
     "-np", "2",
     "--kv-unified",
     "--cont-batching",
+    "--cache-reuse", "256",
+    "--slot-save-path", "/tmp/llama_slots",
     "--jinja",
     "--chat-template-kwargs", '{"enable_thinking": false}'
 ]
 
-if ARCHIVO_MODELO:
-    server_cmd.extend(["-hff", ARCHIVO_MODELO])
+if model_local_path:
+    print(f"   💾 Cargando directamente desde caché Drive: {model_local_path}")
+    server_cmd.extend(["-m", model_local_path])
+else:
+    server_cmd.extend(["-hf", REPO_MODELO])
+    if ARCHIVO_MODELO:
+        server_cmd.extend(["-hff", ARCHIVO_MODELO])
+
+extra_args_env = os.environ.get("COLAB_LLAMA_EXTRA_ARGS", "").strip()
+if extra_args_env:
+    import shlex
+    server_cmd.extend(shlex.split(extra_args_env))
+elif CFG_MODELO.get("extra_args"):
+    server_cmd.extend(CFG_MODELO["extra_args"])
 
 t_deps_done = time.time()
 t_inicio = t_deps_done
@@ -211,54 +336,69 @@ t_descarga_fin = None
 t_carga_tensores = None
 ready = False
 
-server_proc = subprocess.Popen(
-    server_cmd,
-    stdout=subprocess.PIPE,
-    stderr=subprocess.STDOUT,
-    text=True,
-    bufsize=1
-)
+def launch_and_wait(cmd):
+    global t_descarga_fin, t_carga_tensores
+    t_descarga_fin = None
+    t_carga_tensores = None
+    is_ready = False
+    logs_tail = []
 
-for line in server_proc.stdout:
-    line_clean = line.strip()
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1
+    )
 
-    # 1. Detección de progreso de descarga desde Hugging Face
-    if any(k in line for k in ["downloading from", "common_download_file", "downloading"]):
-        print(f"   📥 {line_clean}", flush=True)
+    for line in proc.stdout:
+        line_clean = line.strip()
+        logs_tail.append(line_clean)
+        if len(logs_tail) > 80:
+            logs_tail.pop(0)
 
-    # 2. Detección de inicio de carga en memoria (fin de descarga o hit en caché)
-    if any(k in line for k in ["llama_model_loader", "loaded meta data", "llm_load_vocab"]) and t_descarga_fin is None:
-        t_descarga_fin = time.time()
-        seg_descarga = t_descarga_fin - t_inicio
-        if seg_descarga < 3.0:
-            print(f"   📦 Modelo verificado en caché local ({seg_descarga:.2f}s - sin re-descarga)", flush=True)
-        else:
-            print(f"   ✅ Descarga completada desde Hugging Face en {seg_descarga:.1f}s", flush=True)
+        # 1. Detección de progreso de descarga desde Hugging Face
+        if any(k in line for k in ["downloading from", "common_download_file", "downloading"]):
+            print(f"   📥 {line_clean}", flush=True)
 
-    # 3. Detección de carga de capas en GPU, buffers y KV Cache
-    if any(k in line for k in ["ggml_cuda", "offloaded", "load_tensors", "compute buffer", "kv self size"]):
-        print(f"   🚀 {line_clean}", flush=True)
+        # 2. Detección de inicio de carga en memoria (fin de descarga o hit en caché)
+        if any(k in line for k in ["llama_model_loader", "loaded meta data", "llm_load_vocab"]) and t_descarga_fin is None:
+            t_descarga_fin = time.time()
+            seg_descarga = t_descarga_fin - t_inicio
+            if seg_descarga < 3.0:
+                print(f"   📦 Modelo verificado en caché local ({seg_descarga:.2f}s - sin re-descarga)", flush=True)
+            else:
+                print(f"   ✅ Descarga completada desde Hugging Face en {seg_descarga:.1f}s", flush=True)
 
-    # 4. Extracción de métrica interna de carga de llama.cpp (ms)
-    match_load = re.search(r"load time\s*=\s*([\d\.]+)\s*ms", line)
-    if match_load:
-        t_carga_tensores = float(match_load.group(1)) / 1000.0
-        print(f"   ⚡ Carga pura de tensores (llama.cpp): {t_carga_tensores:.2f}s", flush=True)
+        # 3. Detección de carga de capas en GPU, buffers y KV Cache
+        if any(k in line for k in ["ggml_cuda", "offloaded", "load_tensors", "compute buffer", "kv self size", "fit"]):
+            print(f"   🚀 {line_clean}", flush=True)
 
-    # 5. Detección de errores
-    if "error" in line.lower() or "invalid" in line.lower():
-        print(f"   ⚠️ {line_clean}", flush=True)
+        # 4. Extracción de métrica interna de carga de llama.cpp (ms)
+        match_load = re.search(r"load time\s*=\s*([\d\.]+)\s*ms", line)
+        if match_load:
+            t_carga_tensores = float(match_load.group(1)) / 1000.0
+            print(f"   ⚡ Carga pura de tensores (llama.cpp): {t_carga_tensores:.2f}s", flush=True)
 
-    # 6. Detección de servidor activo
-    if "HTTP server listening" in line or "listening on" in line:
-        ready = True
-        break
+        # 5. Detección de errores
+        if "error" in line.lower() or "invalid" in line.lower() or "out of memory" in line.lower():
+            print(f"   ⚠️ {line_clean}", flush=True)
+
+        # 6. Detección de servidor activo
+        if "HTTP server listening" in line or "listening on" in line:
+            is_ready = True
+            break
+
+    return proc, is_ready, "\n".join(logs_tail)
+
+server_proc, ready, startup_log = launch_and_wait(server_cmd)
 
 t_fin = time.time()
 tiempo_total = t_fin - t_inicio
 
 if not ready or server_proc.poll() is not None:
     print("\n❌ Error crítico: llama-server no pudo iniciar.")
+    print(startup_log)
     sys.exit(1)
 
 # Reporte estructurado de métricas de tiempo

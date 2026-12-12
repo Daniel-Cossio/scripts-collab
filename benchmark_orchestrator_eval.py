@@ -231,6 +231,16 @@ def run_single_tier_benchmark(tier_id: str) -> dict:
             model_alias = "qwen4-35b-a3b:iq3"
         elif t2_opt == "8":
             model_alias = "qwen4-35b-a3b-cyber:iq3"
+    elif str(tier_id) == "3":
+        t3_opt = os.environ.get("COLAB_MODEL_TIER3")
+        if t3_opt == "2":
+            model_alias = "qwen3.6-opus:apex"
+        elif t3_opt == "3":
+            model_alias = "llama-3.3-70b:uncensored"
+        elif t3_opt == "4":
+            model_alias = "deepseek-r1-70b:uncensored"
+        elif t3_opt == "5":
+            model_alias = "qwen4-35b-a3b-abliterated:q4xl"
 
     print("\n" + "=" * 80)
     print(f"🔬 INICIANDO EVALUACIÓN MULTI-TIER: Tier {tier_id} ({tier_info['name']})")
@@ -332,6 +342,8 @@ def run_single_tier_benchmark(tier_id: str) -> dict:
             t_load_start = time.time()
             tier1_val = os.environ.get("COLAB_MODEL_TIER1", "")
             tier2_val = os.environ.get("COLAB_MODEL_TIER2", "")
+            tier3_val = os.environ.get("COLAB_MODEL_TIER3", "")
+            tier4_val = os.environ.get("COLAB_MODEL_TIER4", "")
             ctx_tokens = tier_info['context_tokens']
             if str(tier_id) == "1" and tier1_val == "5":
                 ctx_tokens = "65536"
@@ -341,6 +353,12 @@ def run_single_tier_benchmark(tier_id: str) -> dict:
                 ctx_tokens = "32768"
             elif str(tier_id) == "2" and tier2_val == "8":
                 ctx_tokens = os.environ.get("COLAB_CONTEXT_TOKENS", "262144")
+            elif str(tier_id) == "3" and tier3_val == "5":
+                ctx_tokens = os.environ.get("COLAB_CONTEXT_TOKENS", "524288")
+            elif str(tier_id) == "3" and tier3_val in ("3", "4"):
+                ctx_tokens = os.environ.get("COLAB_CONTEXT_TOKENS", "65536")
+            elif str(tier_id) == "4" and tier4_val == "5":
+                ctx_tokens = os.environ.get("COLAB_CONTEXT_TOKENS", "524288")
             extra_llama_args = os.environ.get("COLAB_LLAMA_EXTRA_ARGS", "")
             launch_code = f"""
 import subprocess, os
@@ -350,6 +368,10 @@ if "{tier1_val}":
     env["COLAB_MODEL_TIER1"] = "{tier1_val}"
 if "{tier2_val}":
     env["COLAB_MODEL_TIER2"] = "{tier2_val}"
+if "{tier3_val}":
+    env["COLAB_MODEL_TIER3"] = "{tier3_val}"
+if "{tier4_val}":
+    env["COLAB_MODEL_TIER4"] = "{tier4_val}"
 if {repr(extra_llama_args)}:
     env["COLAB_LLAMA_EXTRA_ARGS"] = {repr(extra_llama_args)}
 proc = subprocess.Popen(
@@ -425,15 +447,29 @@ except Exception as e:
         result["metrics"]["t_load_sec"] = round(t_load_done, 2)
         print(f"   ✅ llama-server listo en {t_load_done:.2f}s (Hit en Drive + VRAM)")
 
+        # Descargar server.log para telemetría exacta (Drive->NVMe MiB/s y carga de capas)
+        try:
+            local_srv_log = OUTPUT_DIR / f"server_tier_{tier_id}.log"
+            subprocess.run(["colab", "download", "-s", session_name, "/content/server.log", str(local_srv_log)], check=True)
+        except Exception:
+            pass
+
         # Medir VRAM y RAM tras la carga
-        vram_used = subprocess.check_output(
+        vram_info = subprocess.check_output(
             ["colab", "exec", "-s", session_name, "--timeout", "10"],
-            input="import subprocess; print(subprocess.check_output(['nvidia-smi', '--query-gpu=memory.used', '--format=csv,noheader'], text=True).strip())",
+            input="import subprocess; print(subprocess.check_output(['nvidia-smi', '--query-gpu=memory.used,memory.free,memory.total', '--format=csv,noheader'], text=True).strip())",
             text=True
         ).strip()
-        vram_used_clean = vram_used.splitlines()[-1].strip() if vram_used else vram_used
+        vram_line = vram_info.splitlines()[-1].strip() if vram_info else ""
+        vram_parts = [p.strip() for p in vram_line.split(",")]
+        vram_used_clean = vram_parts[0] if vram_parts else vram_line
         result["metrics"]["vram_used_after_load"] = vram_used_clean
-        print(f"   🧠 VRAM Ocupada: {vram_used_clean}")
+        if len(vram_parts) >= 3:
+            result["metrics"]["vram_free_after_load"] = vram_parts[1]
+            result["metrics"]["vram_total"] = vram_parts[2]
+            print(f"   🧠 VRAM Ocupada: {vram_parts[0]} | Libre: {vram_parts[1]} / {vram_parts[2]}")
+        else:
+            print(f"   🧠 VRAM Ocupada: {vram_used_clean}")
 
         ram_used = subprocess.check_output(
             ["colab", "exec", "-s", session_name, "--timeout", "10"],
@@ -524,6 +560,16 @@ print(json.dumps({{
         subprocess.run(["colab", "download", "-s", session_name, "/content/response.json", str(local_resp_file)], check=True)
         with open(local_resp_file, "r", encoding="utf-8") as f:
             resp_full = json.load(f)
+        timings = resp_full.get("timings") or {}
+        if timings.get("prompt_per_second") is not None:
+            result["metrics"]["prompt_tokens_per_second"] = round(float(timings["prompt_per_second"]), 2)
+        if timings.get("predicted_per_second") is not None:
+            result["metrics"]["predicted_tokens_per_second"] = round(float(timings["predicted_per_second"]), 2)
+        if timings:
+            print(
+                f"   📊 Timings llama.cpp: prefill={result['metrics'].get('prompt_tokens_per_second')} tok/s | "
+                f"decode={result['metrics'].get('predicted_tokens_per_second')} tok/s"
+            )
         msg_obj = resp_full["choices"][0]["message"]
         generated_code_text = msg_obj.get("content") or msg_obj.get("reasoning_content", "")
 
@@ -567,10 +613,14 @@ def main():
     parser.add_argument("--tier", "-t", default="all", choices=["1", "2", "3", "4", "all"], help="Tier específico o 'all'")
     parser.add_argument("--model-tier1", default=os.environ.get("COLAB_MODEL_TIER1", "1"), help="Modelo para Tier 1 (1-6)")
     parser.add_argument("--model-tier2", default=os.environ.get("COLAB_MODEL_TIER2", "1"), help="Modelo para Tier 2 (1-8)")
+    parser.add_argument("--model-tier3", default=os.environ.get("COLAB_MODEL_TIER3", "1"), help="Modelo para Tier 3 (1-5)")
+    parser.add_argument("--model-tier4", default=os.environ.get("COLAB_MODEL_TIER4", "1"), help="Modelo para Tier 4 (1-5)")
     args = parser.parse_args()
 
     os.environ["COLAB_MODEL_TIER1"] = args.model_tier1
     os.environ["COLAB_MODEL_TIER2"] = args.model_tier2
+    os.environ["COLAB_MODEL_TIER3"] = args.model_tier3
+    os.environ["COLAB_MODEL_TIER4"] = args.model_tier4
 
     tiers_to_run = ["1", "2", "3", "4"] if args.tier == "all" else [args.tier]
     

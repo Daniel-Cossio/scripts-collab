@@ -929,5 +929,95 @@
     "timestamps": {
       "start": 1797049317.8398101
     }
+  },
+  {
+    "tier_id": "3",
+    "name": "tier3-a100-40gb",
+    "accelerator": "A100",
+    "high_mem": false,
+    "model": "qwen4-35b-a3b-abliterated:q4xl",
+    "cost_hr": 6.73,
+    "status": "UNAVAILABLE",
+    "metrics": {
+      "t_teardown_sec": 1.15,
+      "cu_spent": 0.0
+    },
+    "quality": {},
+    "timestamps": {
+      "start": 1797093235.9996815
+    },
+    "error": "GPU pool exhausted for A100: Command '['colab', 'new', '-s', 'eval-t3-1797093234', '--gpu', 'A100']' returned non-zero exit status 1."
+  },
+  {
+    "tier_id": "3",
+    "name": "tier3-a100-40gb",
+    "accelerator": "A100",
+    "high_mem": false,
+    "model": "qwen4-35b-a3b-abliterated:q4xl",
+    "cost_hr": 6.73,
+    "status": "UNAVAILABLE",
+    "metrics": {
+      "t_teardown_sec": 1.19,
+      "cu_spent": 0.0
+    },
+    "quality": {},
+    "timestamps": {
+      "start": 1797093365.867047
+    },
+    "error": "GPU pool exhausted for A100: Command '['colab', 'new', '-s', 'eval-t3-1797093364', '--gpu', 'A100']' returned non-zero exit status 1."
+  },
+  {
+    "tier_id": "3",
+    "name": "tier3-a100-40gb",
+    "accelerator": "A100",
+    "high_mem": false,
+    "model": "qwen4-35b-a3b-abliterated:q4xl",
+    "cost_hr": 6.73,
+    "status": "UNAVAILABLE",
+    "metrics": {
+      "t_teardown_sec": 1.02,
+      "cu_spent": 0.0
+    },
+    "quality": {},
+    "timestamps": {
+      "start": 1797093534.7621431
+    },
+    "error": "GPU pool exhausted for A100: Command '['colab', 'new', '-s', 'eval-t3-1797093533', '--gpu', 'A100']' returned non-zero exit status 1."
+  },
+  {
+    "tier_id": "3",
+    "name": "tier3-a100-40gb",
+    "accelerator": "A100",
+    "high_mem": false,
+    "model": "qwen4-35b-a3b-abliterated:q4xl",
+    "cost_hr": 6.73,
+    "status": "UNAVAILABLE",
+    "metrics": {
+      "t_teardown_sec": 1.07,
+      "cu_spent": 0.0
+    },
+    "quality": {},
+    "timestamps": {
+      "start": 1797093747.7479372
+    },
+    "error": "GPU pool exhausted for A100: Command '['colab', 'new', '-s', 'eval-t3-1797093746', '--gpu', 'A100']' returned non-zero exit status 1."
+  },
+  {
+    "tier_id": "4",
+    "name": "tier4-a100-80gb",
+    "accelerator": "A100",
+    "high_mem": true,
+    "model": "qwen3.6-opus:apex",
+    "cost_hr": 8.88,
+    "status": "UNAVAILABLE",
+    "metrics": {
+      "t_teardown_sec": 0.98,
+      "cu_spent": 0.0
+    },
+    "quality": {},
+    "timestamps": {
+      "start": 1797096117.8114047
+    },
+    "error": "GPU pool exhausted for A100: Command '['colab', 'new', '-s', 'eval-t4-1797096116', '--gpu', 'A100', '--high-mem']' returned non-zero exit status 1."
   }
 ]

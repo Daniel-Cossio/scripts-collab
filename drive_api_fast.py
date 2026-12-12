@@ -686,11 +686,11 @@ class DriveAPIClient:
             "X-Upload-Content-Length": str(total_size),
         }
         if existing:
-            init_url = f"{DRIVE_UPLOAD_URL}/{existing['id']}?uploadType=resumable&supportsAllDrives=true"
+            init_url = f"{DRIVE_UPLOAD_URL}/{existing['id']}?uploadType=resumable&supportsAllDrives=true&fields=id,name,mimeType,size,md5Checksum"
             init_method = "PATCH"
             init_body = {"name": remote_name}
         else:
-            init_url = f"{DRIVE_UPLOAD_URL}?uploadType=resumable&supportsAllDrives=true"
+            init_url = f"{DRIVE_UPLOAD_URL}?uploadType=resumable&supportsAllDrives=true&fields=id,name,mimeType,size,md5Checksum"
             init_method = "POST"
             init_body = {"name": remote_name, "parents": [parent_id]}
 
@@ -818,6 +818,8 @@ class DriveAPIClient:
 
         if not final_meta:
             raise RuntimeError(f"Subida finalizada sin metadata de confirmación para {remote_name}")
+        if final_meta.get("size") is None and final_meta.get("id"):
+            final_meta = self.get_file_metadata(final_meta["id"])
         uploaded_size = int(final_meta.get("size") or -1)
         if uploaded_size != total_size:
             raise IOError(f"Verificación de bytes fallida en Drive: {uploaded_size} != {total_size}")

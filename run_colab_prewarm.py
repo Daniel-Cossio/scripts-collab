@@ -116,6 +116,8 @@ if rc != 0:
             repo_map = {
                 "qwen4_t1": "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF",
                 "qwen4-t1": "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF",
+                "qwen4_t3": "SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+                "qwen4-t3": "SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
                 "qwen4_cyber": "sergiogmn/Qwen4-35B-A3B-Cyber-GGUF",
                 "qwen4-cyber": "sergiogmn/Qwen4-35B-A3B-Cyber-GGUF",
                 "qwen4": "unsloth/Qwen4-35B-A3B-GGUF",
