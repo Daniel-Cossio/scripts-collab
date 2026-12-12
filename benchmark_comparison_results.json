@@ -1019,5 +1019,244 @@
       "start": 1797096117.8114047
     },
     "error": "GPU pool exhausted for A100: Command '['colab', 'new', '-s', 'eval-t4-1797096116', '--gpu', 'A100', '--high-mem']' returned non-zero exit status 1."
+  },
+  {
+    "tier_id": "2",
+    "name": "tier2-l4",
+    "accelerator": "L4",
+    "high_mem": false,
+    "model": "qwen4-35b-a3b-cyber:iq3",
+    "cost_hr": 1.94,
+    "status": "SUCCESS",
+    "metrics": {
+      "t_provision_sec": 3.72,
+      "gpu_hardware": "NVIDIA L4, 23034 MiB, 580.82.07",
+      "vm_hw_before_load": "GPU:NVIDIA L4, 23034 MiB, 580.82.07\nFREE_H:\ntotal        used        free      shared  buff/cache   available\nMem:            52Gi       1.6Gi        48Gi       2.5Mi       3.2Gi        51Gi\nSwap:             0B          0B          0B\nNVIDIA_SMI:\nSat Dec 12 17:32:26 2026       \n+-----------------------------------------------------------------------------------------+\n| NVIDIA-SMI 580.82.07              Driver Version: 580.82.07      CUDA Version: 13.0     |\n+-----------------------------------------+------------------------+----------------------+\n| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |\n| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |\n|                                         |                        |               MIG M. |\n|=========================================+========================+======================|\n|   0  NVIDIA L4                      Off |   00000000:00:03.0 Off |                    0 |\n| N/A   45C    P8             13W /   72W |       0MiB /  23034MiB |      0%      Default |\n|                                         |                        |                  N/A |\n+-----------------------------------------+------------------------+----------------------+\n\n+-----------------------------------------------------------------------------------------+\n| Processes:                                                                              |\n|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |\n|        ID   ID                                                               Usage      |\n|=========================================================================================|\n|  No running processes found                                                             |\n+-----------------------------------------------------------------------------------------+",
+      "context_tokens": 262144,
+      "t_load_sec": 231.6,
+      "vram_used_after_load": "18450 MiB",
+      "vram_free_after_load": "4114 MiB",
+      "vram_total": "23034 MiB",
+      "ram_used_mib_after_load": 2476,
+      "ram_total_mib": 54229,
+      "llama_server_rss_mib": 1644.1,
+      "t_generation_sec": 8.91,
+      "prompt_tokens": 314,
+      "completion_tokens": 391,
+      "predicted_tokens_per_second": 57.92,
+      "reasoning_decode_tok_s": 58.51,
+      "long_ctx_prompt_tokens": 27860,
+      "long_ctx_prefill_tok_s": 1806.89,
+      "t_teardown_sec": 1.26,
+      "cu_spent": 0.23
+    },
+    "quality": {
+      "composite_score": 100.0,
+      "swe_score": 100.0,
+      "reasoning_score": 100.0,
+      "long_ctx_score": 100.0,
+      "tool_json_score": 100.0,
+      "all_tests_pass": true
+    },
+    "timestamps": {
+      "start": 1797096739.64467
+    },
+    "probes": {
+      "swe_concurrency_golden": {
+        "ast_valid": true,
+        "lines_of_code": 55,
+        "tests_collected": 7,
+        "tests_passed": 7,
+        "tests_failed": 0,
+        "all_tests_pass": true,
+        "score": 100.0,
+        "error": null,
+        "pytest_summary": "  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))",
+        "t_sec": 8.91,
+        "prompt_tokens": 314,
+        "completion_tokens": 391,
+        "prefill_tok_s": 144.3,
+        "decode_tok_s": 57.92
+      },
+      "reasoning_algo_golden": {
+        "ast_valid": true,
+        "lines_of_code": 125,
+        "tests_collected": 5,
+        "tests_passed": 5,
+        "tests_failed": 0,
+        "all_tests_pass": true,
+        "score": 100.0,
+        "error": null,
+        "pytest_summary": "  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))",
+        "t_sec": 38.79,
+        "prompt_tokens": 450,
+        "completion_tokens": 2186,
+        "prefill_tok_s": 319.25,
+        "decode_tok_s": 58.51
+      },
+      "long_context_needle": {
+        "valid_json": true,
+        "matched_fields": 3,
+        "total_fields": 3,
+        "score": 100.0,
+        "parsed": {
+          "effective_timeout_ms": 4050,
+          "total_budget_ms": 5050,
+          "bug_code": "CB_OFF_BY_ONE_RETRY"
+        },
+        "t_sec": 16.07,
+        "prompt_tokens": 27860,
+        "completion_tokens": 34,
+        "prefill_tok_s": 1806.89,
+        "decode_tok_s": 56.16
+      },
+      "tool_calling_json": {
+        "valid_json": true,
+        "checks_passed": 4,
+        "total_checks": 4,
+        "score": 100.0,
+        "t_sec": 2.57,
+        "prompt_tokens": 283,
+        "completion_tokens": 78,
+        "prefill_tok_s": 287.69,
+        "decode_tok_s": 56.38
+      }
+    }
+  },
+  {
+    "tier_id": "1",
+    "name": "tier1-t4",
+    "accelerator": "T4",
+    "high_mem": false,
+    "model": "qwen4-35b-a3b-uncensored:iq2",
+    "cost_hr": 1.15,
+    "status": "FAILED",
+    "metrics": {
+      "t_provision_sec": 3.68,
+      "gpu_hardware": "Tesla T4, 15360 MiB, 580.82.07",
+      "vm_hw_before_load": "GPU:Tesla T4, 15360 MiB, 580.82.07\nFREE_H:\ntotal        used        free      shared  buff/cache   available\nMem:            12Gi       1.1Gi       8.8Gi       2.5Mi       3.1Gi        11Gi\nSwap:             0B          0B          0B\nNVIDIA_SMI:\nSat Dec 12 17:44:37 2026       \n+-----------------------------------------------------------------------------------------+\n| NVIDIA-SMI 580.82.07              Driver Version: 580.82.07      CUDA Version: 13.0     |\n+-----------------------------------------+------------------------+----------------------+\n| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |\n| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |\n|                                         |                        |               MIG M. |\n|=========================================+========================+======================|\n|   0  Tesla T4                       Off |   00000000:00:04.0 Off |                    0 |\n| N/A   50C    P8             12W /   70W |       0MiB /  15360MiB |      0%      Default |\n|                                         |                        |                  N/A |\n+-----------------------------------------+------------------------+----------------------+\n\n+-----------------------------------------------------------------------------------------+\n| Processes:                                                                              |\n|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |\n|        ID   ID                                                               Usage      |\n|=========================================================================================|\n|  No running processes found                                                             |\n+-----------------------------------------------------------------------------------------+",
+      "context_tokens": 131072,
+      "t_load_sec": 298.66,
+      "vram_used_after_load": "8637 MiB",
+      "vram_free_after_load": "6276 MiB",
+      "vram_total": "15360 MiB",
+      "ram_used_mib_after_load": 2242,
+      "ram_total_mib": 12975,
+      "llama_server_rss_mib": 3425.8,
+      "t_generation_sec": 292.11,
+      "prompt_tokens": 314,
+      "completion_tokens": 2048,
+      "predicted_tokens_per_second": 17.81,
+      "reasoning_decode_tok_s": 13.63,
+      "t_teardown_sec": 1.21,
+      "cu_spent": 0.5
+    },
+    "quality": {},
+    "timestamps": {
+      "start": 1797097471.449677
+    },
+    "error": "Command '['colab', 'exec', '-s', 'eval-t1-1797097470', '--timeout', '660']' returned non-zero exit status 1."
+  },
+  {
+    "tier_id": "1",
+    "name": "tier1-t4",
+    "accelerator": "T4",
+    "high_mem": false,
+    "model": "gemma4-coder:12b",
+    "cost_hr": 1.15,
+    "status": "SUCCESS",
+    "metrics": {
+      "t_provision_sec": 3.62,
+      "gpu_hardware": "Tesla T4, 15360 MiB, 580.82.07",
+      "vm_hw_before_load": "GPU:Tesla T4, 15360 MiB, 580.82.07\nFREE_H:\ntotal        used        free      shared  buff/cache   available\nMem:            12Gi       1.1Gi       8.8Gi       2.5Mi       3.2Gi        11Gi\nSwap:             0B          0B          0B\nNVIDIA_SMI:\nSat Dec 12 18:26:06 2026       \n+-----------------------------------------------------------------------------------------+\n| NVIDIA-SMI 580.82.07              Driver Version: 580.82.07      CUDA Version: 13.0     |\n+-----------------------------------------+------------------------+----------------------+\n| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |\n| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |\n|                                         |                        |               MIG M. |\n|=========================================+========================+======================|\n|   0  Tesla T4                       Off |   00000000:00:04.0 Off |                    0 |\n| N/A   41C    P8             10W /   70W |       0MiB /  15360MiB |      0%      Default |\n|                                         |                        |                  N/A |\n+-----------------------------------------+------------------------+----------------------+\n\n+-----------------------------------------------------------------------------------------+\n| Processes:                                                                              |\n|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |\n|        ID   ID                                                               Usage      |\n|=========================================================================================|\n|  No running processes found                                                             |\n+-----------------------------------------------------------------------------------------+",
+      "context_tokens": 131072,
+      "t_load_sec": 198.46,
+      "vram_used_after_load": "9165 MiB",
+      "vram_free_after_load": "5748 MiB",
+      "vram_total": "15360 MiB",
+      "ram_used_mib_after_load": 2170,
+      "ram_total_mib": 12975,
+      "llama_server_rss_mib": 1870.9,
+      "t_generation_sec": 250.33,
+      "prompt_tokens": 313,
+      "completion_tokens": 2048,
+      "predicted_tokens_per_second": 12.96,
+      "reasoning_decode_tok_s": 16.37,
+      "long_ctx_prompt_tokens": 30143,
+      "long_ctx_prefill_tok_s": 499.43,
+      "t_teardown_sec": 1.2,
+      "cu_spent": 0.26
+    },
+    "quality": {
+      "composite_score": 42.6,
+      "swe_score": 57.1,
+      "reasoning_score": 0.0,
+      "long_ctx_score": 33.3,
+      "tool_json_score": 100.0,
+      "all_tests_pass": false
+    },
+    "timestamps": {
+      "start": 1797099959.5260684
+    },
+    "probes": {
+      "swe_concurrency_golden": {
+        "ast_valid": true,
+        "lines_of_code": 205,
+        "tests_collected": 7,
+        "tests_passed": 4,
+        "tests_failed": 3,
+        "all_tests_pass": false,
+        "score": 57.1,
+        "error": null,
+        "pytest_summary": "  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))",
+        "t_sec": 250.33,
+        "prompt_tokens": 313,
+        "completion_tokens": 2048,
+        "prefill_tok_s": 3.39,
+        "decode_tok_s": 12.96
+      },
+      "reasoning_algo_golden": {
+        "ast_valid": false,
+        "lines_of_code": 110,
+        "tests_collected": 0,
+        "tests_passed": 0,
+        "tests_failed": 0,
+        "all_tests_pass": false,
+        "score": 0.0,
+        "error": "SyntaxError: No valid Python AST",
+        "t_sec": 251.23,
+        "prompt_tokens": 452,
+        "completion_tokens": 4096,
+        "prefill_tok_s": 478.02,
+        "decode_tok_s": 16.37
+      },
+      "long_context_needle": {
+        "valid_json": true,
+        "matched_fields": 1,
+        "total_fields": 3,
+        "score": 33.3,
+        "parsed": {
+          "effective_timeout_ms": 4200,
+          "total_budget_ms": 5800,
+          "bug_code": "CB_OFF_BY_ONE_RETRY"
+        },
+        "t_sec": 64.15,
+        "prompt_tokens": 30143,
+        "completion_tokens": 58,
+        "prefill_tok_s": 499.43,
+        "decode_tok_s": 15.99
+      },
+      "tool_calling_json": {
+        "valid_json": true,
+        "checks_passed": 4,
+        "total_checks": 4,
+        "score": 100.0,
+        "t_sec": 10.44,
+        "prompt_tokens": 290,
+        "completion_tokens": 175,
+        "prefill_tok_s": 415.26,
+        "decode_tok_s": 18.48
+      }
+    }
   }
 ]

@@ -23,6 +23,8 @@ venv/
 *.tmp
 *.temp
 .DS_Store
+opencode_stress_runs/
+eval_outputs/
 
 # IDEs
 .vscode/
