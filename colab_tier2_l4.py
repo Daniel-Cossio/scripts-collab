@@ -117,6 +117,14 @@ CATALOGO_MODELOS = {
         "desc": "⚡ Qwen 4 35B-A3B MoE UD-IQ3_S (Day-Zero b12977 / 32k ctx - Tier 2 L4)",
         "context": "32768",
         "extra_args": ["-ot", ".*per_layer.*=CPU"]
+    },
+    "8": {
+        "repo": "sergiogmn/Qwen4-35B-A3B-Cyber-GGUF",
+        "file": "Qwen4-35B-A3B-Cyber-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf",
+        "alias": "qwen4-35b-a3b-cyber:iq3",
+        "desc": "⚡ Qwen4 35B-A3B Cyber MoE GSQ-RCO-IQ3_XXS (b13132 / 262k ctx - Tier 2 L4)",
+        "context": "262144",
+        "extra_args": ["-ot", ".*per_layer.*=CPU"]
     }
 }
 
@@ -176,7 +184,7 @@ if not Path("/usr/local/bin/cloudflared").exists():
 # 4. Descargar Binarios Precompilados Oficiales de llama-server + CUDA Runtime
 # ------------------------------------------------------------------------------
 print("📦 3/4 Verificando motor de inferencia llama.cpp con CUDA 12.8...")
-LLAMA_TAG = os.environ.get("LLAMA_TAG", "b12977")
+LLAMA_TAG = os.environ.get("LLAMA_TAG", "b13132")
 BIN_URL = f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_TAG}/llama-{LLAMA_TAG}-bin-ubuntu-cuda-12.8-x64.tar.gz"
 CUDA_URL = f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_TAG}/cudart-llama-{LLAMA_TAG}-bin-ubuntu-cuda-12.8-x64.tar.gz"
 
@@ -232,24 +240,73 @@ if model_local_path and model_local_path.startswith("/content/drive/MyDrive/"):
     cand_path = Path(model_local_path)
     local_stage_dir = Path("/content/local_models") / cand_path.parent.name
     local_stage_file = local_stage_dir / cand_path.name
-    if not local_stage_file.exists():
+    m_split = re.search(r"-(\d{5})-of-(\d{5})\.gguf$", cand_path.name)
+    if m_split:
+        total_shards = int(m_split.group(2))
+        files_to_copy = [
+            re.sub(r"-\d{5}-of-\d{5}\.gguf$", f"-{idx:05d}-of-{total_shards:05d}.gguf", cand_path.name)
+            for idx in range(1, total_shards + 1)
+        ]
+    else:
+        files_to_copy = [cand_path.name]
+
+    if not all((local_stage_dir / fname).exists() for fname in files_to_copy):
         rel_dir = cand_path.parent.relative_to(Path("/content/drive/MyDrive"))
-        remote_dir = f"gdrive:{rel_dir}"
         local_stage_dir.mkdir(parents=True, exist_ok=True)
-        print(f"📥 Copiando modelo desde Drive a NVMe local ({remote_dir} -> {local_stage_dir})...", flush=True)
+        print(f"📥 Copiando {len(files_to_copy)} archivo(s) del modelo desde Drive a NVMe local ({local_stage_dir})...", flush=True)
         t_cp = time.time()
-        res_cp = subprocess.run([
-            "rclone", "copy", remote_dir, str(local_stage_dir),
-            "--transfers", "2", "--multi-thread-streams", "2", "--buffer-size", "128M",
-            "--stats", "15s", "--stats-one-line", "-v"
-        ])
-        if res_cp.returncode == 0 and local_stage_file.exists():
+        all_ok = True
+        for fname in files_to_copy:
+            dest_file = local_stage_dir / fname
+            if dest_file.exists():
+                continue
+            remote_file = f"gdrive:{rel_dir}/{fname}"
+            res_cp = subprocess.run([
+                "rclone", "copyto", remote_file, str(dest_file),
+                "--multi-thread-streams", "4", "--buffer-size", "128M",
+                "--stats", "15s", "--stats-one-line", "-v"
+            ])
+            if res_cp.returncode != 0 or not dest_file.exists():
+                all_ok = False
+                break
+        if all_ok and local_stage_file.exists():
             print(f"   ✅ Copia a NVMe local completada en {time.time() - t_cp:.1f}s", flush=True)
             model_local_path = str(local_stage_file)
         else:
             print("   ⚠️ Falló copia paralela a NVMe; usando montaje FUSE directo.", flush=True)
     else:
         model_local_path = str(local_stage_file)
+
+# Fallback rápido a NVMe local vía huggingface_hub si no está en Drive (evita FUSE/re-descargas en calibración)
+if not model_local_path and ARCHIVO_MODELO:
+    repo_base = REPO_MODELO.split(":")[0]
+    local_dl_dir = Path("/content/local_models") / repo_base.replace("/", "--")
+    local_dl_dir.mkdir(parents=True, exist_ok=True)
+    m_split = re.search(r"-(\d{5})-of-(\d{5})\.gguf$", ARCHIVO_MODELO)
+    if m_split:
+        total_shards = int(m_split.group(2))
+        files_to_dl = [
+            re.sub(r"-\d{5}-of-\d{5}\.gguf$", f"-{idx:05d}-of-{total_shards:05d}.gguf", ARCHIVO_MODELO)
+            for idx in range(1, total_shards + 1)
+        ]
+    else:
+        files_to_dl = [ARCHIVO_MODELO]
+
+    local_target_file = local_dl_dir / ARCHIVO_MODELO
+    if not all((local_dl_dir / f).exists() for f in files_to_dl):
+        print(f"📥 Descargando {len(files_to_dl)} archivo(s) directamente a NVMe local ({local_dl_dir})...", flush=True)
+        try:
+            from huggingface_hub import hf_hub_download
+        except ImportError:
+            subprocess.run("pip install -q huggingface_hub", shell=True, check=True)
+            from huggingface_hub import hf_hub_download
+        os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
+        for fname in files_to_dl:
+            if not (local_dl_dir / fname).exists():
+                print(f"   ⬇️ Descargando {fname}...", flush=True)
+                hf_hub_download(repo_id=repo_base, filename=fname, local_dir=str(local_dl_dir))
+    if all((local_dl_dir / f).exists() for f in files_to_dl):
+        model_local_path = str(local_target_file)
 
 print(f"\n⚙️  4/4 Iniciando llama-server ({ALIAS_MODELO}) con {CONTEXT_TOKENS} tokens...")
 server_cmd = [

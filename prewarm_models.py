@@ -18,6 +18,7 @@ local_cache_dir = Path("/content/hf_cache")
 local_cache_dir.mkdir(parents=True, exist_ok=True)
 os.environ["HF_HOME"] = str(local_cache_dir)
 os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
+os.environ["HF_HUB_DISABLE_XET"] = "1"
 
 print(f"⚡ Directorio de descarga local rápida (NVMe): {local_cache_dir}")
 
@@ -121,6 +122,19 @@ if len(sys.argv) > 1:
                 "file": "Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS.gguf"
             }
         ]
+    elif arg in ("qwen4_cyber", "qwen4-cyber"):
+        MODELS_TO_DOWNLOAD = [
+            {
+                "tier": "Tier 2 (L4 - Qwen4 35B-A3B Cyber GSQ-RCO-IQ3_XXS Shard 1/2)",
+                "repo": "sergiogmn/Qwen4-35B-A3B-Cyber-GGUF",
+                "file": "Qwen4-35B-A3B-Cyber-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf"
+            },
+            {
+                "tier": "Tier 2 (L4 - Qwen4 35B-A3B Cyber GSQ-RCO-IQ3_XXS Shard 2/2)",
+                "repo": "sergiogmn/Qwen4-35B-A3B-Cyber-GGUF",
+                "file": "Qwen4-35B-A3B-Cyber-GSQ-RCO-IQ3_XXS-00002-of-00002.gguf"
+            }
+        ]
     elif arg in ("3,4", "3-4", "heavy", "big", "grandes"):
         MODELS_TO_DOWNLOAD = [
             {
@@ -169,51 +183,48 @@ for item in MODELS_TO_DOWNLOAD:
         print(f"   ✅ Descarga local completada en {t_elap:.1f}s ({size_gb:.2f} GB a ~{size_gb / (t_elap / 60):.2f} GB/min)")
         print(f"   Ruta local: {path}")
 
-        # Fase 2: Subida síncrona a Google Drive vía rclone copy y materialización de snapshots
+        # Fase 2: Subida síncrona a Google Drive vía rclone copyto -L y limpieza local tras confirmar
         print("\n" + "─" * 75)
         print(f"📤 [Fase 2/2] Sincronizando {item['file']} directamente a Google Drive (5 TB)...")
         print("─" * 75)
         t_sync_start = time.time()
-        
-        # 1. Subir metadatos y árbol de cache local manteniendo estructura hub/
-        sync_cmd = [
-            "rclone", "copy",
-            str(local_cache_dir / "hub"),
-            "gdrive:ColabModelsCache/huggingface/hub",
-            "--transfers", "4",
-            "--checkers", "8",
-            "--buffer-size", "128M",
-            "--stats", "15s",
+
+        rel_path = Path(path).relative_to(local_cache_dir / "hub")
+        repo_dir_rel = rel_path.parts[0]  # models--org--repo
+        refs_main = local_cache_dir / "hub" / repo_dir_rel / "refs" / "main"
+        if refs_main.exists():
+            subprocess.run([
+                "rclone", "copyto", "-L",
+                str(refs_main),
+                f"gdrive:ColabModelsCache/huggingface/hub/{repo_dir_rel}/refs/main",
+            ], check=True)
+
+        remote_dest = f"gdrive:ColabModelsCache/huggingface/hub/{rel_path}"
+        print(f"   Subiendo {item['file']} -> {remote_dest} vía rclone copyto -L...", flush=True)
+        copyto_cmd = [
+            "rclone", "copyto", "-L",
+            str(path),
+            remote_dest,
+            "--drive-chunk-size", "64M",
+            "--buffer-size", "64M",
+            "--stats", "10s",
+            "--stats-one-line",
             "-v"
         ]
-        subprocess.run(sync_cmd, check=True)
-
-        # 2. Fix de materialización: intentar copyto server-side desde blobs/ en Drive y fallback a copyto -L
-        rel_path = Path(path).relative_to(local_cache_dir / "hub")
-        remote_dest = f"gdrive:ColabModelsCache/huggingface/hub/{rel_path}"
-        resolved_path = Path(path).resolve()
-        server_side_ok = False
-        if Path(path).is_symlink() and resolved_path.is_relative_to(local_cache_dir / "hub"):
-            blob_rel = resolved_path.relative_to(local_cache_dir / "hub")
-            remote_blob = f"gdrive:ColabModelsCache/huggingface/hub/{blob_rel}"
-            print(f"   Materializando {item['file']} server-side desde {remote_blob} -> {remote_dest}...")
-            res_ss = subprocess.run(["rclone", "copyto", remote_blob, remote_dest, "-v"])
-            server_side_ok = (res_ss.returncode == 0)
-
-        if not server_side_ok:
-            print(f"   Materializando {item['file']} en {remote_dest} vía rclone copyto -L...")
-            copyto_cmd = [
-                "rclone", "copyto", "-L",
-                str(path),
-                remote_dest,
-                "--buffer-size", "128M",
-                "--stats", "15s",
-                "-v"
-            ]
-            subprocess.run(copyto_cmd, check=True)
+        subprocess.run(copyto_cmd, check=True)
 
         t_sync = time.time() - t_sync_start
         print(f"   🎉 ¡Sincronización confirmada en Google Drive en {t_sync:.1f}s!")
+
+        # Liberar espacio local del shard ya subido para evitar presión en RAM/disco con el siguiente shard
+        try:
+            resolved_target = Path(path).resolve()
+            if Path(path).is_symlink():
+                Path(path).unlink(missing_ok=True)
+            if resolved_target.exists():
+                resolved_target.unlink(missing_ok=True)
+        except Exception:
+            pass
 
     except Exception as e:
         print(f"❌ Error al procesar {item['file']}: {e}")

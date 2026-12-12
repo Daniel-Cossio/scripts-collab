@@ -5,6 +5,7 @@ Descarga modelos pesados a Google Drive (5 TB) con costo de cómputo mínimo (~0
 y garantiza el apagado inmediato (Zero-Waste Policy).
 """
 
+import os
 import sys
 import time
 import subprocess
@@ -39,8 +40,12 @@ def main():
 
     try:
         # 1. Crear sesión CPU
-        print(f"⏳ [1/5] Creando sesión CPU '{SESSION_NAME}' (0.08 CU/hr)...")
-        subprocess.run(["colab", "new", "-s", SESSION_NAME], check=True)
+        high_mem = os.environ.get("COLAB_PREWARM_HIGH_MEM", "0").lower() in ("1", "true", "yes")
+        new_cmd = ["colab", "new", "-s", SESSION_NAME]
+        if high_mem:
+            new_cmd.append("--high-mem")
+        print(f"⏳ [1/5] Creando sesión CPU '{SESSION_NAME}' ({'High-Mem 0.26 CU/hr' if high_mem else 'Standard 0.00-0.08 CU/hr'})...")
+        subprocess.run(new_cmd, check=True)
         print("   ✅ Sesión CPU lista.")
 
         # 2. Subir scripts y configuración
@@ -92,11 +97,20 @@ if os.path.exists("/content/prewarm.log"):
     except Exception:
         pass
 
-print(f"STATUS:{is_running}---LOG---{log_tail}")
+mem_line = ""
+try:
+    for line in subprocess.check_output(["free", "-m"], text=True).splitlines():
+        if line.startswith("Mem:"):
+            mem_line = line
+except Exception:
+    pass
+
+print(f"STATUS:{is_running}---MEM:{mem_line}---LOG---{log_tail}")
 """
         max_duration = 7200  # 120 minutos max
         start_monitor = time.time()
         last_log = ""
+        consecutive_errors = 0
 
         while time.time() - start_monitor < max_duration:
             time.sleep(20)
@@ -106,14 +120,19 @@ print(f"STATUS:{is_running}---LOG---{log_tail}")
                     input=monitor_code,
                     text=True
                 ).strip()
+                consecutive_errors = 0
 
                 if "---LOG---" in mon_out:
                     parts = mon_out.split("---LOG---")
-                    running_str = parts[0].replace("STATUS:", "").strip()
+                    header = parts[0]
+                    mem_info = ""
+                    if "---MEM:" in header:
+                        header, mem_info = header.split("---MEM:", 1)
+                    running_str = header.replace("STATUS:", "").strip()
                     current_log = parts[1].strip()
 
                     if current_log != last_log:
-                        print(f"\n--- [Progreso @ {int(time.time() - t_start)}s] ---")
+                        print(f"\n--- [Progreso @ {int(time.time() - t_start)}s] {mem_info.strip()} ---")
                         print(current_log)
                         last_log = current_log
 
@@ -125,13 +144,19 @@ print(f"STATUS:{is_running}---LOG---{log_tail}")
                         print("\n⚠️ El proceso en la VM terminó antes de lo esperado.")
                         break
             except Exception as e:
-                print(f"⚠️ Aviso en monitoreo: {e}")
+                consecutive_errors += 1
+                print(f"⚠️ Aviso en monitoreo ({consecutive_errors}/3): {e}")
+                if consecutive_errors >= 3:
+                    print("\n❌ Sesión perdida o desconectada tras 3 fallos consecutivos de monitoreo.")
+                    break
 
         # 5. Verificación final de archivos en Drive directamente vía Rclone
         print("\n🔍 [5/5] Verificando presencia de modelos en Google Drive vía Rclone local...")
         try:
             if target.lower() in ("qwen4_t1", "qwen4-t1"):
                 target_subpath = "models--AtomicChat--Qwen4-35B-A3B-Uncensored-GGUF/"
+            elif target.lower() in ("qwen4_cyber", "qwen4-cyber"):
+                target_subpath = "models--sergiogmn--Qwen4-35B-A3B-Cyber-GGUF/"
             elif target.lower() in ("qwen4", "qwen4-35b"):
                 target_subpath = "models--unsloth--Qwen4-35B-A3B-GGUF/"
             elif "qwen" in target.lower():

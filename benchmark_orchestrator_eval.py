@@ -229,6 +229,8 @@ def run_single_tier_benchmark(tier_id: str) -> dict:
             model_alias = "qwen3.8-27b:q4"
         elif t2_opt == "7":
             model_alias = "qwen4-35b-a3b:iq3"
+        elif t2_opt == "8":
+            model_alias = "qwen4-35b-a3b-cyber:iq3"
 
     print("\n" + "=" * 80)
     print(f"🔬 INICIANDO EVALUACIÓN MULTI-TIER: Tier {tier_id} ({tier_info['name']})")
@@ -272,6 +274,9 @@ def run_single_tier_benchmark(tier_id: str) -> dict:
             orig_bal = os.environ.get("BENCH_ORIG_BALANCE")
             if orig_bal:
                 initial_balance = float(orig_bal)
+            ctx_env = os.environ.get("COLAB_CONTEXT_TOKENS")
+            if ctx_env:
+                result["metrics"]["context_tokens"] = int(ctx_env)
         else:
             # 1. Provisión de la VM
             t0 = time.time()
@@ -333,6 +338,8 @@ def run_single_tier_benchmark(tier_id: str) -> dict:
                 ctx_tokens = os.environ.get("COLAB_CONTEXT_TOKENS", "131072")
             elif str(tier_id) == "2" and tier2_val in ("5", "6", "7"):
                 ctx_tokens = "32768"
+            elif str(tier_id) == "2" and tier2_val == "8":
+                ctx_tokens = os.environ.get("COLAB_CONTEXT_TOKENS", "262144")
             extra_llama_args = os.environ.get("COLAB_LLAMA_EXTRA_ARGS", "")
             launch_code = f"""
 import subprocess, os
@@ -558,7 +565,7 @@ def main():
     parser = argparse.ArgumentParser(description="Multi-Tier Orchestration & Benchmark Evaluator")
     parser.add_argument("--tier", "-t", default="all", choices=["1", "2", "3", "4", "all"], help="Tier específico o 'all'")
     parser.add_argument("--model-tier1", default=os.environ.get("COLAB_MODEL_TIER1", "1"), help="Modelo para Tier 1 (1-6)")
-    parser.add_argument("--model-tier2", default=os.environ.get("COLAB_MODEL_TIER2", "1"), help="Modelo para Tier 2 (1-7)")
+    parser.add_argument("--model-tier2", default=os.environ.get("COLAB_MODEL_TIER2", "1"), help="Modelo para Tier 2 (1-8)")
     args = parser.parse_args()
 
     os.environ["COLAB_MODEL_TIER1"] = args.model_tier1

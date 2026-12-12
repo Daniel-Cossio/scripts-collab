@@ -886,5 +886,48 @@
     "timestamps": {
       "start": 1796873764.573367
     }
+  },
+  {
+    "tier_id": "2",
+    "name": "tier2-l4",
+    "accelerator": "L4",
+    "high_mem": false,
+    "model": "qwen4-35b-a3b-cyber:iq3",
+    "cost_hr": 1.94,
+    "status": "SUCCESS",
+    "metrics": {
+      "t_provision_sec": 3.52,
+      "gpu_hardware": "[colab] A new version of Colab CLI is available: 0.8.1 (current: 0.7.5)\n[colab] Run 'colab update' to update.\n[colab] To silence this check, set \"enable_update_check\": false in ~/.config/colab-cli/settings.json\n\nNVIDIA L4, 23034 MiB, 580.82.07",
+      "context_tokens": 262144,
+      "t_load_sec": 39.99,
+      "vram_used_after_load": "18450 MiB",
+      "ram_used_mib_after_load": 2427,
+      "ram_total_mib": 54229,
+      "llama_server_rss_mib": 1644.3,
+      "t_generation_sec": 25.86,
+      "prompt_tokens": 341,
+      "completion_tokens": 1467,
+      "total_tokens": 1808,
+      "tokens_per_second": 56.73,
+      "finish_reason": "stop",
+      "t_teardown_sec": 0.97,
+      "cu_spent": 0.22
+    },
+    "quality": {
+      "ast_valid": true,
+      "lines_of_code": 186,
+      "tests_collected": 7,
+      "tests_passed": 7,
+      "tests_failed": 0,
+      "has_lock": true,
+      "has_acquire": true,
+      "has_wait": true,
+      "all_tests_pass": true,
+      "error": null,
+      "pytest_output_summary": "  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))"
+    },
+    "timestamps": {
+      "start": 1797049317.8398101
+    }
   }
 ]
