@@ -87,32 +87,31 @@ def run_tier_benchmark(tier_id: str):
         telemetry["metrics"]["gpu_assigned"] = gpu_probe
         print(f"   🎮 GPU Real: {gpu_probe}")
 
-        # 3. Inyectar configuración de rclone y montar Drive
+        # 3. Inyectar configuración de Drive y verificar caché vía Drive API v3 (sin rclone)
         rclone_local = Path.home() / ".config/rclone/rclone.conf"
         if rclone_local.exists():
-            print("💾 [3/5] Inyectando rclone.conf y montando Drive...")
+            print("💾 [3/5] Inyectando rclone.conf y drive_api_fast.py...")
             subprocess.run(["colab", "upload", "-s", session_name, str(rclone_local), "/content/rclone.conf"], check=True)
-            subprocess.run(["colab", "upload", "-s", session_name, str(SCRIPTS_DIR / "setup_drive_headless.py"), "/content/setup_drive_headless.py"], check=True)
+            subprocess.run(["colab", "upload", "-s", session_name, str(SCRIPTS_DIR / "drive_api_fast.py"), "/content/drive_api_fast.py"], check=True)
             t_mount_start = time.time()
+            probe_code = (
+                "import sys; sys.path.insert(0, '/content'); "
+                "import drive_api_fast; "
+                "c = drive_api_fast.DriveAPIClient(); "
+                f"files = c.resolve_model_files({tier_info['model_repo']!r}, {tier_info['model_file']!r}); "
+                "print('AUTH_OK:True'); "
+                "print('CACHED:' + str(bool(files)))"
+            )
             mount_probe = subprocess.check_output(
                 ["colab", "exec", "-s", session_name, "--timeout", "120"],
-                input="import sys; sys.path.insert(0, '/content'); import setup_drive_headless; print(setup_drive_headless.ensure_drive_mounted())",
+                input=probe_code,
                 text=True
             ).strip()
             t_mount = time.time() - t_mount_start
             telemetry["metrics"]["drive_mount_time_sec"] = round(t_mount, 2)
-            telemetry["metrics"]["drive_mounted"] = "True" in mount_probe
-            print(f"   ✅ Drive montado ({mount_probe}) en {t_mount:.2f}s")
-
-            # Comprobar si el modelo del Tier está en el caché de Drive (chequeo directo instantáneo)
-            repo_folder = "models--" + tier_info["model_repo"].replace("/", "--")
-            cache_check = subprocess.check_output(
-                ["colab", "exec", "-s", session_name, "--timeout", "30"],
-                input=f"import os; print(os.path.exists('/content/drive/MyDrive/ColabModelsCache/huggingface/hub/{repo_folder}'))",
-                text=True
-            ).strip()
-            telemetry["metrics"]["model_cached_in_drive"] = "True" in cache_check
-            print(f"   📦 Modelo {tier_info['model_file']} en caché Drive: {telemetry['metrics']['model_cached_in_drive']}")
+            telemetry["metrics"]["drive_mounted"] = "AUTH_OK:True" in mount_probe
+            telemetry["metrics"]["model_cached_in_drive"] = "CACHED:True" in mount_probe
+            print(f"   ✅ Drive API v3 verificada en {t_mount:.2f}s | Caché: {telemetry['metrics']['model_cached_in_drive']}")
 
         # 4. Probar tasa de consumo en ejecución
         _, active_rate = get_colab_balance()

@@ -48,130 +48,91 @@ def main():
         subprocess.run(new_cmd, check=True)
         print("   ✅ Sesión CPU lista.")
 
-        # 2. Subir scripts y configuración
-        print("📤 [2/5] Subiendo rclone.conf, setup_drive_headless.py y prewarm_models.py...")
+        # 2. Subir scripts y configuración (Drive API v3 sin rclone)
+        print("📤 [2/5] Subiendo rclone.conf, drive_api_fast.py y prewarm_models.py...")
         subprocess.run(["colab", "upload", "-s", SESSION_NAME, str(RCLONE_CONF), "/content/rclone.conf"], check=True)
-        subprocess.run(["colab", "upload", "-s", SESSION_NAME, str(SCRIPTS_DIR / "setup_drive_headless.py"), "/content/setup_drive_headless.py"], check=True)
+        subprocess.run(["colab", "upload", "-s", SESSION_NAME, str(SCRIPTS_DIR / "drive_api_fast.py"), "/content/drive_api_fast.py"], check=True)
         subprocess.run(["colab", "upload", "-s", SESSION_NAME, str(SCRIPTS_DIR / "prewarm_models.py"), "/content/prewarm_models.py"], check=True)
         print("   ✅ Archivos transferidos a la VM.")
 
-        # 3. Iniciar descarga en background dentro de la VM
-        print(f"📥 [3/5] Lanzando prewarm_models.py {target} en background...")
-        launch_code = f"""
+        # 3-4. Ejecutar descarga y subida EN PRIMER PLANO dentro de colab exec
+        # Mantiene el kernel constantemente BUSY (evita reason="pruned" por kernel IDLE)
+        print(f"📥 [3/4] Ejecutando prewarm_models.py {target} en primer plano (kernel BUSY)...", flush=True)
+        fg_code = f"""
 import subprocess
-import os
+import threading
+import time
+import queue
 
+q = queue.Queue()
 proc = subprocess.Popen(
-    ["python3", "-u", "/content/prewarm_models.py", "{target}"],
-    stdout=open("/content/prewarm.log", "w"),
+    ["python3", "-u", "/content/prewarm_models.py", {target!r}],
+    stdout=subprocess.PIPE,
     stderr=subprocess.STDOUT,
-    start_new_session=True
+    text=True,
+    bufsize=1,
 )
-print(f"PID:{{proc.pid}}")
-"""
-        res = subprocess.check_output(
-            ["colab", "exec", "-s", SESSION_NAME, "--timeout", "30"],
-            input=launch_code,
-            text=True
-        ).strip()
-        print(f"   ✅ Proceso iniciado: {res}")
 
-        # 4. Monitorear progreso
-        print("👀 [4/5] Monitoreando progreso de descarga (espera activa cada 20s)...")
-        monitor_code = """
-import os, subprocess
+def _reader():
+    for line in proc.stdout:
+        q.put(line)
+    q.put(None)
 
-is_running = False
-try:
-    # Chequear si python3 prewarm_models.py sigue en ejecucion
-    ps = subprocess.check_output("ps aux | grep prewarm_models.py | grep -v grep", shell=True, text=True)
-    if "python3" in ps:
-        is_running = True
-except Exception:
-    is_running = False
+threading.Thread(target=_reader, daemon=True).start()
 
-log_tail = ""
-if os.path.exists("/content/prewarm.log"):
+t0 = time.time()
+done_reading = False
+while not done_reading or proc.poll() is None:
     try:
-        log_tail = subprocess.check_output(["tail", "-n", "8", "/content/prewarm.log"], text=True)
-    except Exception:
-        pass
+        item = q.get(timeout=15)
+        if item is None:
+            done_reading = True
+        else:
+            print(item, end="", flush=True)
+    except queue.Empty:
+        if proc.poll() is None:
+            print(f"[kernel-busy heartbeat @ {{int(time.time() - t0)}}s]", flush=True)
 
-mem_line = ""
-try:
-    for line in subprocess.check_output(["free", "-m"], text=True).splitlines():
-        if line.startswith("Mem:"):
-            mem_line = line
-except Exception:
-    pass
-
-print(f"STATUS:{is_running}---MEM:{mem_line}---LOG---{log_tail}")
+rc = proc.wait()
+print(f"PREWARM_EXIT_CODE:{{rc}}", flush=True)
+if rc != 0:
+    raise RuntimeError(f"prewarm_models.py exited with code {{rc}}")
 """
-        max_duration = 7200  # 120 minutos max
-        start_monitor = time.time()
-        last_log = ""
-        consecutive_errors = 0
+        proc_exec = subprocess.run(
+            ["colab", "exec", "-s", SESSION_NAME, "--timeout", "180"],
+            input=fg_code,
+            text=True,
+            check=True,
+        )
+        print("   ✅ Ejecución en primer plano finalizada.", flush=True)
 
-        while time.time() - start_monitor < max_duration:
-            time.sleep(20)
-            try:
-                mon_out = subprocess.check_output(
-                    ["colab", "exec", "-s", SESSION_NAME, "--timeout", "30"],
-                    input=monitor_code,
-                    text=True
-                ).strip()
-                consecutive_errors = 0
-
-                if "---LOG---" in mon_out:
-                    parts = mon_out.split("---LOG---")
-                    header = parts[0]
-                    mem_info = ""
-                    if "---MEM:" in header:
-                        header, mem_info = header.split("---MEM:", 1)
-                    running_str = header.replace("STATUS:", "").strip()
-                    current_log = parts[1].strip()
-
-                    if current_log != last_log:
-                        print(f"\n--- [Progreso @ {int(time.time() - t_start)}s] {mem_info.strip()} ---")
-                        print(current_log)
-                        last_log = current_log
-
-                    if "Proceso de pre-warm" in current_log and "finalizado" in current_log:
-                        print("\n🎉 Pre-warm y sincronización a Google Drive completados exitosamente en la VM.")
-                        break
-
-                    if running_str == "False" and ("Proceso de pre-warm" not in current_log or "finalizado" not in current_log):
-                        print("\n⚠️ El proceso en la VM terminó antes de lo esperado.")
-                        break
-            except Exception as e:
-                consecutive_errors += 1
-                print(f"⚠️ Aviso en monitoreo ({consecutive_errors}/3): {e}")
-                if consecutive_errors >= 3:
-                    print("\n❌ Sesión perdida o desconectada tras 3 fallos consecutivos de monitoreo.")
-                    break
-
-        # 5. Verificación final de archivos en Drive directamente vía Rclone
-        print("\n🔍 [5/5] Verificando presencia de modelos en Google Drive vía Rclone local...")
+        # 5. Verificación final de archivos en Drive directamente vía Drive API v3
+        print("\n🔍 [4/4] Verificando presencia de modelos en Google Drive vía Drive API v3...")
         try:
-            if target.lower() in ("qwen4_t1", "qwen4-t1"):
-                target_subpath = "models--AtomicChat--Qwen4-35B-A3B-Uncensored-GGUF/"
-            elif target.lower() in ("qwen4_cyber", "qwen4-cyber"):
-                target_subpath = "models--sergiogmn--Qwen4-35B-A3B-Cyber-GGUF/"
-            elif target.lower() in ("qwen4", "qwen4-35b"):
-                target_subpath = "models--unsloth--Qwen4-35B-A3B-GGUF/"
-            elif "qwen" in target.lower():
-                target_subpath = "models--unsloth--Qwen3.8-27B-GGUF/"
-            else:
-                target_subpath = ""
-            check_path = f"gdrive:ColabModelsCache/huggingface/hub/{target_subpath}"
-            drive_check = subprocess.check_output(
-                ["rclone", "lsl", check_path],
-                text=True
-            ).strip()
-            print(f"   📁 Archivos confirmados en Caché Drive ({check_path}):")
-            for line in drive_check.splitlines():
-                if any(ext in line for ext in [".gguf", "refs", "blobs"]):
-                    print(f"      {line}")
+            if str(SCRIPTS_DIR) not in sys.path:
+                sys.path.insert(0, str(SCRIPTS_DIR))
+            import drive_api_fast
+
+            repo_map = {
+                "qwen4_t1": "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF",
+                "qwen4-t1": "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF",
+                "qwen4_cyber": "sergiogmn/Qwen4-35B-A3B-Cyber-GGUF",
+                "qwen4-cyber": "sergiogmn/Qwen4-35B-A3B-Cyber-GGUF",
+                "qwen4": "unsloth/Qwen4-35B-A3B-GGUF",
+                "qwen4-35b": "unsloth/Qwen4-35B-A3B-GGUF",
+            }
+            repo_id = repo_map.get(target.lower())
+            if repo_id is None and "qwen" in target.lower():
+                repo_id = "unsloth/Qwen3.8-27B-GGUF"
+
+            client = drive_api_fast.DriveAPIClient(conf_path=RCLONE_CONF)
+            entries = client.list_model_files(repo_id=repo_id)
+            print(f"   📁 Archivos confirmados en Caché Drive ({repo_id or 'all'}):")
+            for entry in entries:
+                rel_p = entry.get("rel_path", entry.get("name", ""))
+                if any(ext in rel_p for ext in [".gguf", "refs", "blobs"]):
+                    sz = int(entry.get("size") or 0)
+                    print(f"      {sz:>13,d}  {rel_p}")
         except Exception as e:
             print(f"   ⚠️ No se pudo verificar directamente en Drive: {e}")
 

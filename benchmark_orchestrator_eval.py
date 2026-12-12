@@ -321,8 +321,9 @@ def run_single_tier_benchmark(tier_id: str) -> dict:
             print(hw_info)
 
             # 3. Subir scripts a la VM
-            print("📤 [3/6] Transfiriendo rclone.conf y scripts a la VM...")
+            print("📤 [3/6] Transfiriendo rclone.conf, drive_api_fast.py y scripts a la VM...")
             subprocess.run(["colab", "upload", "-s", session_name, str(RCLONE_CONF), "/content/rclone.conf"], check=True)
+            subprocess.run(["colab", "upload", "-s", session_name, str(BASE_DIR / "drive_api_fast.py"), "/content/drive_api_fast.py"], check=True)
             subprocess.run(["colab", "upload", "-s", session_name, str(BASE_DIR / "setup_drive_headless.py"), "/content/setup_drive_headless.py"], check=True)
             subprocess.run(["colab", "upload", "-s", session_name, str(BASE_DIR / script_name), f"/content/{script_name}"], check=True)
 

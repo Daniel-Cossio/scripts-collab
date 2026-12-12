@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
 """
 Pre-warm / Descarga de Modelos GGUF hacia Google Drive (5 TB)
-Arquitectura Robusta en Dos Fases:
+Arquitectura Robusta en Dos Fases (sin binario rclone):
 1. Descarga a disco local NVMe ultra-rápido (/content/hf_cache)
-2. Sincronización síncrona hacia Google Drive vía `rclone copy` con verificación estricta de bytes
+2. Subida resumable directa vía Google Drive API v3 (chunks 64–128 MiB) con verificación estricta de bytes
 Garantiza que la VM no se apague antes de que el archivo esté 100% persistido en Drive.
 """
 import os
 import sys
 import time
-import shutil
 import subprocess
 from pathlib import Path
+
+for _cand_dir in (Path("/content"), Path(__file__).resolve().parent):
+    if str(_cand_dir) not in sys.path:
+        sys.path.insert(0, str(_cand_dir))
+
+import drive_api_fast
 
 # 1. Configurar directorio local efímero de alta velocidad
 local_cache_dir = Path("/content/hf_cache")
@@ -20,18 +25,11 @@ os.environ["HF_HOME"] = str(local_cache_dir)
 os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
 os.environ["HF_HUB_DISABLE_XET"] = "1"
 
-print(f"⚡ Directorio de descarga local rápida (NVMe): {local_cache_dir}")
+print(f"⚡ Directorio de descarga local rápida (NVMe): {local_cache_dir}", flush=True)
 
-# 2. Asegurar rclone.conf en /root/.config/rclone/
-rclone_conf = Path("/root/.config/rclone/rclone.conf")
-content_conf = Path("/content/rclone.conf")
-if not rclone_conf.exists() and content_conf.exists():
-    rclone_conf.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy(content_conf, rclone_conf)
-
-if not Path("/usr/bin/rclone").exists() and not Path("/usr/local/bin/rclone").exists():
-    print("📦 Instalando binario oficial de rclone...")
-    subprocess.run("curl -s https://rclone.org/install.sh | bash", shell=True, check=True)
+# 2. Inicializar cliente Drive API v3 (sin instalar ni invocar rclone)
+drive_client = drive_api_fast.DriveAPIClient()
+print(f"🔐 Drive API v3 autenticada desde {drive_client.conf_path} (sin rclone)", flush=True)
 
 # 3. Instalar huggingface_hub si no está disponible
 try:
@@ -167,10 +165,14 @@ if len(sys.argv) > 1:
             }
         ]
 
+total_uploaded_bytes = 0
+total_upload_secs = 0.0
+failed_items = 0
+
 for item in MODELS_TO_DOWNLOAD:
     print("\n" + "=" * 75)
-    print(f"📥 [Fase 1/2] Descargando {item['tier']} a disco local: {item['repo']} -> {item['file']}")
-    print("=" * 75)
+    print(f"📥 [Fase 1/2] Descargando {item['tier']} a disco local: {item['repo']} -> {item['file']}", flush=True)
+    print("=" * 75, flush=True)
     t0 = time.time()
     try:
         path = hf_hub_download(
@@ -179,42 +181,43 @@ for item in MODELS_TO_DOWNLOAD:
             resume_download=True
         )
         t_elap = time.time() - t0
-        size_gb = os.path.getsize(path) / (1024 ** 3)
-        print(f"   ✅ Descarga local completada en {t_elap:.1f}s ({size_gb:.2f} GB a ~{size_gb / (t_elap / 60):.2f} GB/min)")
-        print(f"   Ruta local: {path}")
+        size_bytes = os.path.getsize(path)
+        size_gb = size_bytes / (1024 ** 3)
+        size_mib = size_bytes / (1024 ** 2)
+        dl_mib_s = size_mib / t_elap if t_elap > 0 else 0.0
+        print(f"   ✅ Descarga local completada en {t_elap:.1f}s ({size_gb:.2f} GB / {size_mib:.1f} MiB a {dl_mib_s:.2f} MiB/s)", flush=True)
+        print(f"   Ruta local: {path}", flush=True)
 
-        # Fase 2: Subida síncrona a Google Drive vía rclone copyto -L y limpieza local tras confirmar
+        # Fase 2: Subida resumable directa vía Drive API v3 (chunks 64 MiB) y limpieza local tras confirmar
         print("\n" + "─" * 75)
-        print(f"📤 [Fase 2/2] Sincronizando {item['file']} directamente a Google Drive (5 TB)...")
-        print("─" * 75)
+        print(f"📤 [Fase 2/2] Sincronizando {item['file']} directamente a Google Drive vía API v3 (5 TB)...", flush=True)
+        print("─" * 75, flush=True)
         t_sync_start = time.time()
 
         rel_path = Path(path).relative_to(local_cache_dir / "hub")
         repo_dir_rel = rel_path.parts[0]  # models--org--repo
         refs_main = local_cache_dir / "hub" / repo_dir_rel / "refs" / "main"
         if refs_main.exists():
-            subprocess.run([
-                "rclone", "copyto", "-L",
-                str(refs_main),
-                f"gdrive:ColabModelsCache/huggingface/hub/{repo_dir_rel}/refs/main",
-            ], check=True)
+            drive_client.upload_file_resumable(
+                local_path=refs_main,
+                remote_path=f"ColabModelsCache/huggingface/hub/{repo_dir_rel}/refs/main",
+                verify_md5=False,
+            )
 
-        remote_dest = f"gdrive:ColabModelsCache/huggingface/hub/{rel_path}"
-        print(f"   Subiendo {item['file']} -> {remote_dest} vía rclone copyto -L...", flush=True)
-        copyto_cmd = [
-            "rclone", "copyto", "-L",
-            str(path),
-            remote_dest,
-            "--drive-chunk-size", "64M",
-            "--buffer-size", "64M",
-            "--stats", "10s",
-            "--stats-one-line",
-            "-v"
-        ]
-        subprocess.run(copyto_cmd, check=True)
+        remote_dest = f"ColabModelsCache/huggingface/hub/{rel_path.as_posix()}"
+        print(f"   Subiendo {item['file']} -> {remote_dest} vía Drive API resumable...", flush=True)
+        drive_client.upload_file_resumable(
+            local_path=path,
+            remote_path=remote_dest,
+            chunk_size=64 * 1024 * 1024,
+            verify_md5=True,
+        )
 
         t_sync = time.time() - t_sync_start
-        print(f"   🎉 ¡Sincronización confirmada en Google Drive en {t_sync:.1f}s!")
+        up_mib_s = size_mib / t_sync if t_sync > 0 else 0.0
+        total_uploaded_bytes += size_bytes
+        total_upload_secs += t_sync
+        print(f"   🎉 ¡Sincronización confirmada en Google Drive en {t_sync:.1f}s ({size_mib:.1f} MiB a {up_mib_s:.2f} MiB/s)!", flush=True)
 
         # Liberar espacio local del shard ya subido para evitar presión en RAM/disco con el siguiente shard
         try:
@@ -227,6 +230,16 @@ for item in MODELS_TO_DOWNLOAD:
             pass
 
     except Exception as e:
-        print(f"❌ Error al procesar {item['file']}: {e}")
+        failed_items += 1
+        print(f"❌ Error al procesar {item['file']}: {e}", flush=True)
 
-print("\n🏁 Proceso de pre-warm y sincronización a Drive finalizado al 100%.")
+if total_upload_secs > 0:
+    total_mib = total_uploaded_bytes / (1024 ** 2)
+    avg_up_mib_s = total_mib / total_upload_secs
+    print(f"\n📊 Resumen subida HF→Drive: {total_mib:.1f} MiB ({total_uploaded_bytes / (1024 ** 3):.2f} GB) en {total_upload_secs:.1f}s ({avg_up_mib_s:.2f} MiB/s)", flush=True)
+
+if failed_items > 0:
+    print(f"\n❌ Proceso de pre-warm finalizado con {failed_items} error(es).", flush=True)
+    sys.exit(1)
+
+print("\n🏁 Proceso de pre-warm y sincronización a Drive finalizado al 100%.", flush=True)

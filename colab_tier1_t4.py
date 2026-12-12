@@ -8,10 +8,27 @@ import re
 import os
 import sys
 import glob
+import shutil
 from pathlib import Path
 
 # Registro del instante exacto de inicio del script
 T_SCRIPT_GLOBAL_START = time.time()
+
+def _load_drive_api_fast():
+    candidates = [
+        Path("/content/drive_api_fast.py"),
+        Path("/content/scripts-collab/drive_api_fast.py"),
+    ]
+    if "__file__" in globals():
+        candidates.append(Path(__file__).resolve().parent / "drive_api_fast.py")
+    spec_file = next((p for p in candidates if p.exists()), None)
+    if spec_file and str(spec_file.parent) not in sys.path:
+        sys.path.insert(0, str(spec_file.parent))
+    try:
+        import drive_api_fast
+        return drive_api_fast
+    except Exception:
+        return None
 
 # ------------------------------------------------------------------------------
 # 0. Selector de Modelos Tier 1 (Optimizados para 15 GB VRAM)
@@ -20,35 +37,19 @@ T_SCRIPT_GLOBAL_START = time.time()
 MODELO_ELEGIDO = os.environ.get("COLAB_MODEL_TIER1", "1")
 
 # Interruptor de Persistencia en Google Drive (Caché Permanente de Modelos GGUF)
-# Si es True: monta Drive y almacena la caché de Hugging Face en tu Google Drive personal
-# Si es False: descarga en disco local efímero de Colab (/root/.cache/huggingface)
+# Si es True: descarga desde Drive API v3 (8 streams Range) si existe rclone.conf, o usa /content/drive en Colab interactivo
+# Si es False: descarga directa desde Hugging Face a disco local efímero
 USE_GOOGLE_DRIVE_CACHE = os.environ.get("USE_GOOGLE_DRIVE_CACHE", "1").lower() in ("1", "true", "yes")
+_DRIVE_API_MOD = _load_drive_api_fast() if USE_GOOGLE_DRIVE_CACHE else None
+_DRIVE_CONF_PATH = _DRIVE_API_MOD.find_rclone_conf() if _DRIVE_API_MOD else None
 
 if USE_GOOGLE_DRIVE_CACHE:
     drive_mount_path = Path("/content/drive")
     my_drive = drive_mount_path / "MyDrive"
 
-    # 1. Si existe rclone.conf (entorno headless / CLI), usar Rclone directamente sin bloquear TTY
-    if not my_drive.exists() and (Path("/root/.config/rclone/rclone.conf").exists() or Path("/content/rclone.conf").exists()):
-        try:
-            candidates = [
-                Path("/content/setup_drive_headless.py"),
-                Path("/content/scripts-collab/setup_drive_headless.py")
-            ]
-            if "__file__" in globals():
-                candidates.append(Path(__file__).resolve().parent / "setup_drive_headless.py")
-            spec_file = next((p for p in candidates if p.exists()), None)
-            if spec_file:
-                import sys
-                if str(spec_file.parent) not in sys.path:
-                    sys.path.insert(0, str(spec_file.parent))
-                import setup_drive_headless
-                setup_drive_headless.ensure_drive_mounted()
-        except Exception as e:
-            print(f"⚠️ Error en montaje headless de Drive: {e}")
-
-    # 2. Solo intentar montaje nativo si NO existe rclone y estamos en entorno interactivo
-    if not my_drive.exists() and sys.stdin.isatty():
+    if _DRIVE_API_MOD and _DRIVE_CONF_PATH:
+        print(f"✅ Drive API v3 headless lista (8 streams HTTP Range, sin rclone/FUSE) usando {_DRIVE_CONF_PATH}")
+    elif not my_drive.exists() and sys.stdin.isatty():
         try:
             from google.colab import drive
             print("\n💾 Intentando conectar Google Drive nativo...")
@@ -61,9 +62,8 @@ if USE_GOOGLE_DRIVE_CACHE:
         hf_cache_dir.mkdir(parents=True, exist_ok=True)
         os.environ["HF_HOME"] = str(hf_cache_dir)
         print(f"✅ Google Drive conectado: Caché HF persistente en {hf_cache_dir}")
-        print("   (Si el modelo ya fue descargado previamente, iniciará de inmediato sin descargar)")
-    else:
-        print("⚠️ No se pudo montar Google Drive. Usando almacenamiento efímero local.")
+    elif not (_DRIVE_API_MOD and _DRIVE_CONF_PATH):
+        print("⚠️ No se encontró rclone.conf ni montaje Drive. Usando fallback Hugging Face local.")
         USE_GOOGLE_DRIVE_CACHE = False
 
 
@@ -208,68 +208,102 @@ except Exception:
 # ------------------------------------------------------------------------------
 Path("/tmp/llama_slots").mkdir(parents=True, exist_ok=True)
 
-# Resolver ruta materializada en caché de Google Drive (evita re-descarga si ya existe)
+# Resolver modelo en Google Drive (vía Drive API v3 con 8 streams Range, sin rclone) o montaje nativo
 model_local_path = None
-if USE_GOOGLE_DRIVE_CACHE and ARCHIVO_MODELO and "HF_HOME" in os.environ:
-    repo_base = REPO_MODELO.split(":")[0]
-    repo_snapshots = Path(os.environ["HF_HOME"]) / "hub" / f"models--{repo_base.replace('/', '--')}" / "snapshots"
-    if repo_snapshots.exists():
-        for snap_dir in sorted(repo_snapshots.iterdir(), reverse=True):
-            cand = snap_dir / ARCHIVO_MODELO
-            if cand.exists() and cand.stat().st_size > 1024 * 1024:
-                m_split = re.search(r"-(\d{5})-of-(\d{5})\.gguf$", cand.name)
-                if m_split:
-                    total_shards = int(m_split.group(2))
-                    all_shards_ok = all(
-                        (cand.parent / re.sub(r"-\d{5}-of-\d{5}\.gguf$", f"-{idx:05d}-of-{total_shards:05d}.gguf", cand.name)).exists()
-                        for idx in range(1, total_shards + 1)
-                    )
-                    if all_shards_ok:
+if USE_GOOGLE_DRIVE_CACHE and ARCHIVO_MODELO:
+    if _DRIVE_API_MOD and _DRIVE_CONF_PATH:
+        model_local_path = _DRIVE_API_MOD.download_model_files(
+            repo_id=REPO_MODELO,
+            archivo_modelo=ARCHIVO_MODELO,
+            local_base_dir="/content/local_models",
+            conf_path=_DRIVE_CONF_PATH,
+        )
+
+    if not model_local_path and "HF_HOME" in os.environ:
+        repo_base = REPO_MODELO.split(":")[0]
+        repo_snapshots = Path(os.environ["HF_HOME"]) / "hub" / f"models--{repo_base.replace('/', '--')}" / "snapshots"
+        if repo_snapshots.exists():
+            for snap_dir in sorted(repo_snapshots.iterdir(), reverse=True):
+                cand = snap_dir / ARCHIVO_MODELO
+                if cand.exists() and cand.stat().st_size > 1024 * 1024:
+                    m_split = re.search(r"-(\d{5})-of-(\d{5})\.gguf$", cand.name)
+                    if m_split:
+                        total_shards = int(m_split.group(2))
+                        all_shards_ok = all(
+                            (cand.parent / re.sub(r"-\d{5}-of-\d{5}\.gguf$", f"-{idx:05d}-of-{total_shards:05d}.gguf", cand.name)).exists()
+                            for idx in range(1, total_shards + 1)
+                        )
+                        if all_shards_ok:
+                            model_local_path = str(cand)
+                            break
+                    else:
                         model_local_path = str(cand)
                         break
-                else:
-                    model_local_path = str(cand)
-                    break
 
-# Si el modelo está en Drive FUSE y rclone está disponible, copiar únicamente ARCHIVO_MODELO (o sus shards) a NVMe local
-if model_local_path and model_local_path.startswith("/content/drive/MyDrive/"):
-    cand_path = Path(model_local_path)
-    local_stage_dir = Path("/content/local_models") / cand_path.parent.name
-    local_stage_file = local_stage_dir / cand_path.name
-    if not local_stage_file.exists():
-        local_stage_dir.mkdir(parents=True, exist_ok=True)
-        files_to_copy = [cand_path]
-        m_split = re.search(r"-(\d{5})-of-(\d{5})\.gguf$", cand_path.name)
+    if model_local_path and model_local_path.startswith("/content/drive/MyDrive/"):
+        cand_path = Path(model_local_path)
+        local_stage_dir = Path("/content/local_models") / cand_path.parent.name
+        local_stage_file = local_stage_dir / cand_path.name
+        if not local_stage_file.exists():
+            local_stage_dir.mkdir(parents=True, exist_ok=True)
+            files_to_copy = [cand_path]
+            m_split = re.search(r"-(\d{5})-of-(\d{5})\.gguf$", cand_path.name)
+            if m_split:
+                total_shards = int(m_split.group(2))
+                files_to_copy = [
+                    cand_path.parent / re.sub(r"-\d{5}-of-\d{5}\.gguf$", f"-{idx:05d}-of-{total_shards:05d}.gguf", cand_path.name)
+                    for idx in range(1, total_shards + 1)
+                ]
+            t_cp = time.time()
+            all_ok = True
+            for src_file in files_to_copy:
+                dst_file = local_stage_dir / src_file.name
+                if not dst_file.exists():
+                    try:
+                        print(f"📥 Copiando {src_file.name} desde montaje Drive a NVMe local...", flush=True)
+                        shutil.copy2(src_file, dst_file)
+                    except Exception:
+                        all_ok = False
+                        break
+            if all_ok and local_stage_file.exists():
+                print(f"   ✅ Copia a NVMe local completada en {time.time() - t_cp:.1f}s", flush=True)
+                model_local_path = str(local_stage_file)
+        else:
+            model_local_path = str(local_stage_file)
+
+# Fallback limpio a Hugging Face (hf_hub_download hacia NVMe local; si falla, llama-server -hf)
+if not model_local_path and ARCHIVO_MODELO:
+    try:
+        repo_base = REPO_MODELO.split(":")[0]
+        local_dl_dir = Path("/content/local_models") / repo_base.replace("/", "--")
+        local_dl_dir.mkdir(parents=True, exist_ok=True)
+        m_split = re.search(r"-(\d{5})-of-(\d{5})\.gguf$", ARCHIVO_MODELO)
         if m_split:
             total_shards = int(m_split.group(2))
-            files_to_copy = [
-                cand_path.parent / re.sub(r"-\d{5}-of-\d{5}\.gguf$", f"-{idx:05d}-of-{total_shards:05d}.gguf", cand_path.name)
+            files_to_dl = [
+                re.sub(r"-\d{5}-of-\d{5}\.gguf$", f"-{idx:05d}-of-{total_shards:05d}.gguf", ARCHIVO_MODELO)
                 for idx in range(1, total_shards + 1)
             ]
-        t_cp = time.time()
-        all_ok = True
-        for src_file in files_to_copy:
-            dst_file = local_stage_dir / src_file.name
-            if dst_file.exists():
-                continue
-            rel_file = src_file.relative_to(Path("/content/drive/MyDrive"))
-            remote_file = f"gdrive:{rel_file}"
-            print(f"📥 Copiando {src_file.name} desde Drive a NVMe local ({remote_file} -> {dst_file})...", flush=True)
-            res_cp = subprocess.run([
-                "rclone", "copyto", remote_file, str(dst_file),
-                "--transfers", "4", "--buffer-size", "64M",
-                "--stats", "15s", "--stats-one-line", "-v"
-            ])
-            if res_cp.returncode != 0 or not dst_file.exists():
-                all_ok = False
-                break
-        if all_ok and local_stage_file.exists():
-            print(f"   ✅ Copia a NVMe local completada en {time.time() - t_cp:.1f}s", flush=True)
-            model_local_path = str(local_stage_file)
         else:
-            print("   ⚠️ Falló copia a NVMe; usando montaje FUSE directo.", flush=True)
-    else:
-        model_local_path = str(local_stage_file)
+            files_to_dl = [ARCHIVO_MODELO]
+
+        local_target_file = local_dl_dir / ARCHIVO_MODELO
+        if not all((local_dl_dir / f).exists() for f in files_to_dl):
+            print(f"📥 Descargando {len(files_to_dl)} archivo(s) desde Hugging Face a NVMe local ({local_dl_dir})...", flush=True)
+            try:
+                from huggingface_hub import hf_hub_download
+            except ImportError:
+                subprocess.run("pip install -q huggingface_hub", shell=True, check=True)
+                from huggingface_hub import hf_hub_download
+            os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
+            for fname in files_to_dl:
+                if not (local_dl_dir / fname).exists():
+                    print(f"   ⬇️ Descargando {fname}...", flush=True)
+                    hf_hub_download(repo_id=repo_base, filename=fname, local_dir=str(local_dl_dir))
+        if all((local_dl_dir / f).exists() for f in files_to_dl):
+            model_local_path = str(local_target_file)
+    except Exception as exc_hf:
+        print(f"⚠️ Fallback hf_hub_download falló ({exc_hf}); delegando descarga a llama-server -hf.", flush=True)
 
 print(f"\n⚙️  4/4 Iniciando llama-server ({ALIAS_MODELO}) con {CONTEXT_TOKENS} tokens...")
 server_cmd = [
