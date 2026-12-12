@@ -9,6 +9,7 @@ import argparse
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -18,6 +19,28 @@ from run_opencode_tier2_stress import (
     provision_and_wait_tier2,
     write_opencode_project_config,
 )
+
+
+def start_colab_keepalive(session_name: str, interval_sec: int = 180) -> threading.Event:
+    """Envía un ping silencioso periódico por colab exec para evitar poda por inactividad."""
+    stop_event = threading.Event()
+
+    def _loop():
+        while not stop_event.wait(interval_sec):
+            try:
+                subprocess.run(
+                    ["colab", "exec", "-s", session_name, "--timeout", "15"],
+                    input="print('keepalive')\n",
+                    text=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=25,
+                )
+            except Exception:
+                pass
+
+    threading.Thread(target=_loop, daemon=True).start()
+    return stop_event
 
 
 def main():
@@ -37,8 +60,10 @@ def main():
     had_oc_json = oc_json.exists()
     prev_oc_json = oc_json.read_text(encoding="utf-8") if had_oc_json else None
 
+    stop_keepalive = None
     try:
         tunnel_url = provision_and_wait_tier2(session_name)
+        stop_keepalive = start_colab_keepalive(session_name, interval_sec=180)
         write_opencode_project_config(work_dir, tunnel_url)
         print(f"🚀 Abriendo OpenCode en {work_dir} (modelo: colab-tier2/qwen4-35b-a3b-cyber:iq3)...")
 
@@ -49,6 +74,8 @@ def main():
     except KeyboardInterrupt:
         print("\n⚠️ Interrumpido por el usuario.")
     finally:
+        if stop_keepalive is not None:
+            stop_keepalive.set()
         if prev_oc_json is not None:
             oc_json.write_text(prev_oc_json, encoding="utf-8")
         elif not had_oc_json and oc_json.exists():
