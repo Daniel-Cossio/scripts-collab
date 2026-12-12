@@ -19,6 +19,8 @@ import subprocess
 import argparse
 from pathlib import Path
 
+import benchmark_suites
+
 BASE_DIR = Path("/home/ubuntu/Documentos/git/scripts-collab")
 OUTPUT_DIR = BASE_DIR / "eval_outputs"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -94,6 +96,41 @@ def get_colab_balance():
         return balance, rate
     except Exception:
         return None, None
+
+def _invoke_llama_chat(session_name: str, payload_data: dict, local_resp_file: Path, timeout_sec: int = 600) -> dict:
+    """Envía un request /v1/chat/completions dentro de la VM Colab y descarga el JSON completo."""
+    payload_json_str = json.dumps(payload_data)
+    exec_code = f"""
+import urllib.request, json, time
+
+data = {repr(payload_json_str)}.encode("utf-8")
+req = urllib.request.Request("http://localhost:8899/v1/chat/completions", data=data, headers={{"Content-Type": "application/json"}})
+
+t0 = time.time()
+with urllib.request.urlopen(req, timeout={timeout_sec}) as resp:
+    res = json.loads(resp.read().decode("utf-8"))
+t_total = time.time() - t0
+
+res["__client_timing"] = {{"total_sec": t_total}}
+with open("/content/response.json", "w", encoding="utf-8") as f:
+    json.dump(res, f)
+
+print(json.dumps({{
+    "total_sec": t_total,
+    "usage": res.get("usage", {{}}),
+    "finish_reason": res["choices"][0].get("finish_reason", "")
+}}))
+"""
+    subprocess.check_output(
+        ["colab", "exec", "-s", session_name, "--timeout", str(timeout_sec + 60)],
+        input=exec_code,
+        text=True,
+    )
+    local_resp_file.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["colab", "download", "-s", session_name, "/content/response.json", str(local_resp_file)], check=True)
+    with open(local_resp_file, "r", encoding="utf-8") as f:
+        return json.load(f)
+
 
 def evaluate_code_quality(output_text: str, tier_id: str) -> dict:
     """Extrae código python, valida AST y ejecuta pytest sobre las pruebas generadas."""
@@ -491,95 +528,159 @@ except Exception as e:
                     result["metrics"]["llama_server_rss_mib"] = rss_mib
                     print(f"   💾 llama-server RSS: {rss_mib} MiB")
 
-        # 5. Delegar y Ejecutar Tarea de Benchmark Idéntica
-        print("🎯 [5/6] Delegando tarea de benchmark idéntica al modelo...")
-        payload_data = {
-            "model": model_alias,
-            "messages": [
-                {
-                    "role": "system",
-                    "content": "You are an expert Python engineer. Implement the requested Python module and pytest test suite. Do not think or explain; output only the executable python code inside ```python blocks."
-                },
-                {"role": "user", "content": TASK_PROMPT}
-            ],
-            "temperature": 0.2,
-            "max_tokens": 3072,
-            "stream": False,
-            "chat_template_kwargs": {
-                "enable_thinking": False
+        # 5. Delegar y Ejecutar Batería de Benchmark
+        suite_mode = os.environ.get("COLAB_BENCH_SUITE", "full")
+        long_ctx_target = int(os.environ.get("COLAB_BENCH_LONG_CTX", "24576"))
+        ctx_int = int(result["metrics"].get("context_tokens") or tier_info["context_tokens"])
+
+        if suite_mode == "legacy":
+            print("🎯 [5/6] Delegando tarea de benchmark legacy al modelo...")
+            payload_data = {
+                "model": model_alias,
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": "You are an expert Python engineer. Implement the requested Python module and pytest test suite. Do not think or explain; output only the executable python code inside ```python blocks."
+                    },
+                    {"role": "user", "content": TASK_PROMPT}
+                ],
+                "temperature": 0.2,
+                "max_tokens": 3072,
+                "stream": False,
+                "chat_template_kwargs": {"enable_thinking": False}
             }
-        }
+            resp_full = _invoke_llama_chat(session_name, payload_data, OUTPUT_DIR / f"response_tier_{tier_id}.json")
+            t_generation = float((resp_full.get("__client_timing") or {}).get("total_sec", 0.0))
+            usage = resp_full.get("usage") or {}
+            completion_tokens = usage.get("completion_tokens", 0)
+            tok_per_sec = round(completion_tokens / t_generation, 2) if t_generation > 0 else 0.0
+            result["metrics"].update({
+                "t_generation_sec": round(t_generation, 2),
+                "prompt_tokens": usage.get("prompt_tokens", 0),
+                "completion_tokens": completion_tokens,
+                "total_tokens": usage.get("total_tokens", 0),
+                "tokens_per_second": tok_per_sec,
+                "finish_reason": resp_full["choices"][0].get("finish_reason"),
+            })
+            timings = resp_full.get("timings") or {}
+            if timings.get("prompt_per_second") is not None:
+                result["metrics"]["prompt_tokens_per_second"] = round(float(timings["prompt_per_second"]), 2)
+            if timings.get("predicted_per_second") is not None:
+                result["metrics"]["predicted_tokens_per_second"] = round(float(timings["predicted_per_second"]), 2)
+            print(f"   ⚡ Generación: {completion_tokens} tokens en {t_generation:.2f}s ➔ {tok_per_sec} tok/s")
+            msg_obj = resp_full["choices"][0]["message"]
+            generated_code_text = msg_obj.get("content") or msg_obj.get("reasoning_content", "")
+            print("🧪 [6/6] Ejecutando análisis de AST y suite de pytest sobre el código...")
+            quality = evaluate_code_quality(generated_code_text, tier_id)
+            result["quality"] = quality
+            print(f"   📝 Líneas de código: {quality['lines_of_code']} | AST Válido: {quality['ast_valid']}")
+            print(f"   🚦 Tests Ejecutados: {quality['tests_collected']} | Pasados: {quality['tests_passed']} | Fallados: {quality['tests_failed']}")
+            print(f"   🏆 ¿Logró el Objetivo?: {'SÍ' if quality['all_tests_pass'] else 'PARCIAL / NO'}")
+        else:
+            safe_long_ctx = min(long_ctx_target, max(8192, int(ctx_int * 0.65)))
+            long_prompt, long_expected = benchmark_suites.build_long_context_probe(target_tokens=safe_long_ctx)
+            probe_specs = [
+                {
+                    "name": "swe_concurrency_golden",
+                    "system": "You are an expert Python engineer. Output ONLY executable Python code inside a single ```python block.",
+                    "prompt": benchmark_suites.PROMPT_SWE_CONCURRENCY,
+                    "max_tokens": 2048,
+                    "thinking": False,
+                },
+                {
+                    "name": "reasoning_algo_golden",
+                    "system": "You are an expert algorithms engineer. Think carefully through edge cases, then output ONLY the executable Python implementation inside a single ```python block.",
+                    "prompt": benchmark_suites.PROMPT_REASONING_ALGO,
+                    "max_tokens": 4096,
+                    "thinking": True,
+                },
+                {
+                    "name": "long_context_needle",
+                    "system": "You are a precise code analyst. Output ONLY the requested JSON object.",
+                    "prompt": long_prompt,
+                    "max_tokens": 512,
+                    "thinking": False,
+                },
+                {
+                    "name": "tool_calling_json",
+                    "system": "Output ONLY a valid JSON array matching the requested tool call schema.",
+                    "prompt": benchmark_suites.PROMPT_TOOL_CALLING,
+                    "max_tokens": 512,
+                    "thinking": False,
+                },
+            ]
+            print(f"🎯 [5/6] Ejecutando batería completa de 4 probes (Long-Ctx target ~{safe_long_ctx} tok)...")
+            probes_out = {}
+            for spec in probe_specs:
+                pname = spec["name"]
+                payload_data = {
+                    "model": model_alias,
+                    "messages": [
+                        {"role": "system", "content": spec["system"]},
+                        {"role": "user", "content": spec["prompt"]},
+                    ],
+                    "temperature": 0.2,
+                    "max_tokens": spec["max_tokens"],
+                    "stream": False,
+                    "chat_template_kwargs": {"enable_thinking": spec["thinking"]},
+                }
+                resp_full = _invoke_llama_chat(
+                    session_name,
+                    payload_data,
+                    OUTPUT_DIR / f"response_tier_{tier_id}_{pname}.json",
+                )
+                msg_obj = resp_full["choices"][0]["message"]
+                text_out = msg_obj.get("content") or msg_obj.get("reasoning_content", "")
+                usage = resp_full.get("usage") or {}
+                timings = resp_full.get("timings") or {}
+                t_sec = float((resp_full.get("__client_timing") or {}).get("total_sec", 0.0))
 
-        payload_json_str = json.dumps(payload_data)
-        exec_code = f"""
-import urllib.request, json, time
+                if pname == "swe_concurrency_golden":
+                    p_eval = benchmark_suites.evaluate_golden_pytest(
+                        text_out, benchmark_suites.GOLDEN_TESTS_TOKEN_BUCKET,
+                        OUTPUT_DIR / f"golden_tier_{tier_id}_swe.py",
+                    )
+                    result["metrics"]["t_generation_sec"] = round(t_sec, 2)
+                    result["metrics"]["prompt_tokens"] = usage.get("prompt_tokens", 0)
+                    result["metrics"]["completion_tokens"] = usage.get("completion_tokens", 0)
+                    if timings.get("predicted_per_second") is not None:
+                        result["metrics"]["predicted_tokens_per_second"] = round(float(timings["predicted_per_second"]), 2)
+                elif pname == "reasoning_algo_golden":
+                    p_eval = benchmark_suites.evaluate_golden_pytest(
+                        text_out, benchmark_suites.GOLDEN_TESTS_TTL_LRU,
+                        OUTPUT_DIR / f"golden_tier_{tier_id}_algo.py",
+                    )
+                    if timings.get("predicted_per_second") is not None:
+                        result["metrics"]["reasoning_decode_tok_s"] = round(float(timings["predicted_per_second"]), 2)
+                elif pname == "long_context_needle":
+                    p_eval = benchmark_suites.evaluate_long_context(text_out, long_expected)
+                    result["metrics"]["long_ctx_prompt_tokens"] = usage.get("prompt_tokens", 0)
+                    if timings.get("prompt_per_second") is not None:
+                        result["metrics"]["long_ctx_prefill_tok_s"] = round(float(timings["prompt_per_second"]), 2)
+                else:
+                    p_eval = benchmark_suites.evaluate_tool_calling(text_out)
 
-data = {repr(payload_json_str)}.encode("utf-8")
-req = urllib.request.Request("http://localhost:8899/v1/chat/completions", data=data, headers={{"Content-Type": "application/json"}})
+                p_eval["t_sec"] = round(t_sec, 2)
+                p_eval["prompt_tokens"] = usage.get("prompt_tokens", 0)
+                p_eval["completion_tokens"] = usage.get("completion_tokens", 0)
+                if timings.get("prompt_per_second") is not None:
+                    p_eval["prefill_tok_s"] = round(float(timings["prompt_per_second"]), 2)
+                if timings.get("predicted_per_second") is not None:
+                    p_eval["decode_tok_s"] = round(float(timings["predicted_per_second"]), 2)
+                probes_out[pname] = p_eval
+                print(f"   🧪 {pname}: score={p_eval['score']}% ({p_eval['t_sec']}s, prompt={p_eval['prompt_tokens']} tok)")
 
-t0 = time.time()
-with urllib.request.urlopen(req, timeout=600) as resp:
-    res = json.loads(resp.read().decode("utf-8"))
-t_total = time.time() - t0
-
-res["__client_timing"] = {{"total_sec": t_total}}
-with open("/content/response.json", "w", encoding="utf-8") as f:
-    json.dump(res, f)
-
-print(json.dumps({{
-    "total_sec": t_total,
-    "usage": res.get("usage", {{}}),
-    "finish_reason": res["choices"][0].get("finish_reason", "")
-}}))
-"""
-        response_summary_str = subprocess.check_output(
-            ["colab", "exec", "-s", session_name, "--timeout", "660"],
-            input=exec_code,
-            text=True
-        ).strip()
-
-        resp_meta = json.loads(response_summary_str.splitlines()[-1])
-        t_generation = resp_meta.get("total_sec", 0.0)
-        usage = resp_meta.get("usage", {})
-        prompt_tokens = usage.get("prompt_tokens", 0)
-        completion_tokens = usage.get("completion_tokens", 0)
-        total_tokens = usage.get("total_tokens", 0)
-        tok_per_sec = round(completion_tokens / t_generation, 2) if t_generation > 0 else 0.0
-
-        result["metrics"]["t_generation_sec"] = round(t_generation, 2)
-        result["metrics"]["prompt_tokens"] = prompt_tokens
-        result["metrics"]["completion_tokens"] = completion_tokens
-        result["metrics"]["total_tokens"] = total_tokens
-        result["metrics"]["tokens_per_second"] = tok_per_sec
-        result["metrics"]["finish_reason"] = resp_meta.get("finish_reason")
-
-        print(f"   ⚡ Generación: {completion_tokens} tokens en {t_generation:.2f}s ➔ {tok_per_sec} tok/s")
-
-        # Descargar el contenido generado a local
-        local_resp_file = OUTPUT_DIR / f"response_tier_{tier_id}.json"
-        subprocess.run(["colab", "download", "-s", session_name, "/content/response.json", str(local_resp_file)], check=True)
-        with open(local_resp_file, "r", encoding="utf-8") as f:
-            resp_full = json.load(f)
-        timings = resp_full.get("timings") or {}
-        if timings.get("prompt_per_second") is not None:
-            result["metrics"]["prompt_tokens_per_second"] = round(float(timings["prompt_per_second"]), 2)
-        if timings.get("predicted_per_second") is not None:
-            result["metrics"]["predicted_tokens_per_second"] = round(float(timings["predicted_per_second"]), 2)
-        if timings:
-            print(
-                f"   📊 Timings llama.cpp: prefill={result['metrics'].get('prompt_tokens_per_second')} tok/s | "
-                f"decode={result['metrics'].get('predicted_tokens_per_second')} tok/s"
-            )
-        msg_obj = resp_full["choices"][0]["message"]
-        generated_code_text = msg_obj.get("content") or msg_obj.get("reasoning_content", "")
-
-        # 6. Evaluación de Calidad y Tests en Local
-        print("🧪 [6/6] Ejecutando análisis de AST y suite de pytest sobre el código...")
-        quality = evaluate_code_quality(generated_code_text, tier_id)
-        result["quality"] = quality
-        print(f"   📝 Líneas de código: {quality['lines_of_code']} | AST Válido: {quality['ast_valid']}")
-        print(f"   🚦 Tests Ejecutados: {quality['tests_collected']} | Pasados: {quality['tests_passed']} | Fallados: {quality['tests_failed']}")
-        print(f"   🏆 ¿Logró el Objetivo?: {'SÍ' if quality['all_tests_pass'] else 'PARCIAL / NO'}")
+            composite = benchmark_suites.compute_composite_score(probes_out)
+            result["probes"] = probes_out
+            result["quality"] = {
+                "composite_score": composite,
+                "swe_score": probes_out["swe_concurrency_golden"]["score"],
+                "reasoning_score": probes_out["reasoning_algo_golden"]["score"],
+                "long_ctx_score": probes_out["long_context_needle"]["score"],
+                "tool_json_score": probes_out["tool_calling_json"]["score"],
+                "all_tests_pass": composite >= 90.0,
+            }
+            print(f"🏆 [6/6] Composite Score Tier {tier_id}: {composite}/100")
 
         result["status"] = "SUCCESS"
 
@@ -615,12 +716,16 @@ def main():
     parser.add_argument("--model-tier2", default=os.environ.get("COLAB_MODEL_TIER2", "1"), help="Modelo para Tier 2 (1-8)")
     parser.add_argument("--model-tier3", default=os.environ.get("COLAB_MODEL_TIER3", "1"), help="Modelo para Tier 3 (1-5)")
     parser.add_argument("--model-tier4", default=os.environ.get("COLAB_MODEL_TIER4", "1"), help="Modelo para Tier 4 (1-5)")
+    parser.add_argument("--suite", default=os.environ.get("COLAB_BENCH_SUITE", "full"), choices=["full", "legacy"], help="Suite de evaluación ('full' 4 probes o 'legacy')")
+    parser.add_argument("--long-ctx-tokens", default=os.environ.get("COLAB_BENCH_LONG_CTX", "24576"), help="Tokens objetivo para prueba de contexto largo")
     args = parser.parse_args()
 
     os.environ["COLAB_MODEL_TIER1"] = args.model_tier1
     os.environ["COLAB_MODEL_TIER2"] = args.model_tier2
     os.environ["COLAB_MODEL_TIER3"] = args.model_tier3
     os.environ["COLAB_MODEL_TIER4"] = args.model_tier4
+    os.environ["COLAB_BENCH_SUITE"] = args.suite
+    os.environ["COLAB_BENCH_LONG_CTX"] = str(args.long_ctx_tokens)
 
     tiers_to_run = ["1", "2", "3", "4"] if args.tier == "all" else [args.tier]
     
