@@ -121,8 +121,9 @@ CATALOGO_MODELOS = {
     "8": {
         "repo": "sergiogmn/Qwen4-35B-A3B-Cyber-GGUF",
         "file": "Qwen4-35B-A3B-Cyber-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf",
+        "mmproj": "mmproj-Qwen4-35B-A3B-BF16.gguf",
         "alias": "qwen4-35b-a3b-cyber:iq3",
-        "desc": "⚡ Qwen4 35B-A3B Cyber MoE GSQ-RCO-IQ3_XXS (b13132 / 262k ctx - Tier 2 L4)",
+        "desc": "⚡ Qwen4 35B-A3B Cyber MoE GSQ-RCO-IQ3_XXS (b13132 / 262k ctx + Vision - Tier 2 L4)",
         "context": "262144",
         "extra_args": ["-ot", ".*per_layer.*=CPU"]
     }
@@ -314,6 +315,34 @@ if not model_local_path and ARCHIVO_MODELO:
     except Exception as exc_hf:
         print(f"⚠️ Fallback hf_hub_download falló ({exc_hf}); delegando descarga a llama-server -hf.", flush=True)
 
+mmproj_local_path = None
+mmproj_name = CFG_MODELO.get("mmproj")
+if mmproj_name and os.environ.get("COLAB_DISABLE_MMPROJ", "0") != "1":
+    repo_base = REPO_MODELO.split(":")[0]
+    mmproj_dir = Path("/content/local_models") / repo_base.replace("/", "--")
+    mmproj_dir.mkdir(parents=True, exist_ok=True)
+    mmproj_target = mmproj_dir / mmproj_name
+    if not mmproj_target.exists() and USE_GOOGLE_DRIVE_CACHE and _DRIVE_API_MOD and _DRIVE_CONF_PATH:
+        try:
+            _DRIVE_API_MOD.download_model_files(
+                repo_base, mmproj_name, mmproj_dir, rclone_conf=_DRIVE_CONF_PATH, max_workers=8
+            )
+        except Exception as exc_dm:
+            print(f"⚠️ mmproj no encontrado en Drive ({exc_dm}); probando Hugging Face...", flush=True)
+    if not mmproj_target.exists():
+        try:
+            from huggingface_hub import hf_hub_download
+        except ImportError:
+            subprocess.run("pip install -q huggingface_hub", shell=True, check=True)
+            from huggingface_hub import hf_hub_download
+        try:
+            hf_hub_download(repo_id=repo_base, filename=mmproj_name, local_dir=str(mmproj_dir))
+        except Exception as exc_hm:
+            print(f"⚠️ No se pudo descargar mmproj ({exc_hm}); continuando sin visión.", flush=True)
+    if mmproj_target.exists():
+        mmproj_local_path = str(mmproj_target)
+        print(f"   👁️  Visión multimodal activada: {mmproj_local_path}")
+
 print(f"\n⚙️  4/4 Iniciando llama-server ({ALIAS_MODELO}) con {CONTEXT_TOKENS} tokens...")
 server_cmd = [
     "/opt/llama/llama-server",
@@ -325,7 +354,7 @@ server_cmd = [
     "-ctk", "q8_0",
     "-ctv", "q8_0",
     "--flash-attn", "on",
-    "--no-mmproj",
+    *(["--mmproj", mmproj_local_path] if mmproj_local_path else ["--no-mmproj"]),
     "-np", "2",
     "--kv-unified",
     "--cont-batching",

@@ -52,7 +52,9 @@ def write_opencode_project_config(ws: Path, base_url: str, model_id: str = "qwen
                 },
                 "models": {
                     model_id: {
-                        "name": "Qwen4 35B-A3B Cyber IQ3_XXS",
+                        "name": "Qwen4 35B-A3B Cyber IQ3_XXS (262k + Vision)",
+                        "attachment": True,
+                        "modalities": {"input": ["text", "image"], "output": ["text"]},
                         "limit": {"context": 262144, "output": 16384}
                     }
                 }
