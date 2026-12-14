@@ -325,7 +325,10 @@ if mmproj_name and os.environ.get("COLAB_DISABLE_MMPROJ", "0") != "1":
     if not mmproj_target.exists() and USE_GOOGLE_DRIVE_CACHE and _DRIVE_API_MOD and _DRIVE_CONF_PATH:
         try:
             _DRIVE_API_MOD.download_model_files(
-                repo_base, mmproj_name, mmproj_dir, rclone_conf=_DRIVE_CONF_PATH, max_workers=8
+                repo_id=repo_base,
+                archivo_modelo=mmproj_name,
+                local_base_dir="/content/local_models",
+                conf_path=_DRIVE_CONF_PATH,
             )
         except Exception as exc_dm:
             print(f"⚠️ mmproj no encontrado en Drive ({exc_dm}); probando Hugging Face...", flush=True)

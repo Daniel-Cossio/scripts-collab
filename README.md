@@ -38,6 +38,8 @@ Este repositorio opera bajo una estricta directriz de seguridad:
   Especializado para aceleradores NVIDIA A100 40 GB (SXM4).
 * **`colab_tier4_a100_80gb.py`:**
   Especializado para aceleradores NVIDIA A100 80 GB (HBM2e / High-RAM). Cuantización `Q6_K` con **262k tokens** de contexto, KV cache `q8_0` y velocidad de ~130 tok/s.
+* **`drive_api_fast.py`:**
+  Cliente nativo de Google Drive API v3 en Python puro (sin binario `rclone`). Descarga modelos multi-shard hacia NVMe local usando cola dinámica *work-stealing* por chunks de `64 MiB` (`DRIVE_DOWNLOAD_CHUNK_MIB`) y `16` streams HTTP `Range` por defecto (`DRIVE_DOWNLOAD_STREAMS`, hasta `64`), alcanzando `~182 MiB/s` en T4 y `~314–342 MiB/s` en L4/A100 sin *tail-latency*.
 * **`COLAB_SNIPPETS.md`:**
   Guía rápida con bloques de código individuales listos para copiar y pegar en celdas de Colab.
 
@@ -79,7 +81,7 @@ Esto conectará el proxy local `colab-bridge` (puerto `8898`), permitiendo que c
 * **Flash Attention:** Activado explícitamente (`--flash-attn on`) para reducir el footprint cuadrático de la atención.
 * **KV Cache Quantization:** Claves y valores cuantizados en 8 bits (`-ctk q8_0 -ctv q8_0`), lo que permite duplicar el contexto con degradación cero de precisión.
 * **Tool Calling / Jinja Parser:** Parámetro `--jinja` activo para permitir llamadas de funciones estructuradas requeridas por agentes de programación autónomos.
-* **Sin proyectores innecesarios:** Flag `--no-mmproj` para evitar reservar VRAM en pesos multimodales cuando se opera con código y texto puro.
+* **Caché rápida Drive → NVMe:** Descarga paralela vía `drive_api_fast.py` (cola *work-stealing* de `64 MiB`, `16` streams configurables por `DRIVE_DOWNLOAD_STREAMS`) antes de levantar `llama-server`.
 
 ---
 

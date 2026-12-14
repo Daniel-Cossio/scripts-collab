@@ -5,7 +5,7 @@ Cliente nativo de Google Drive API v3 de alto rendimiento para Google Colab (sin
 Características:
 - Lee credenciales OAuth2 (`client_id`, `client_secret`, `token`) desde `rclone.conf` con configparser.
 - Refresca `access_token` automáticamente vía https://oauth2.googleapis.com/token (thread-safe).
-- Descarga paralela con 8 streams HTTP `Range` (`ThreadPoolExecutor(max_workers=8)`) hacia NVMe local.
+- Descarga paralela con streams HTTP `Range` dinámicos (cola *work-stealing* por chunks de 64 MiB, 16 streams por defecto) hacia NVMe local.
 - Subida resumable por chunks de 64–128 MiB con reintentos y recuperación por offset (`308 Resume Incomplete`).
 - Cero credenciales hardcodeadas (Zero-Leak) y cero dependencia del binario `rclone` dentro de Colab.
 """
@@ -17,6 +17,7 @@ import hashlib
 import json
 import math
 import os
+import queue
 import re
 import threading
 import time
@@ -37,7 +38,14 @@ DRIVE_UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files"
 FOLDER_MIME = "application/vnd.google-apps.folder"
 UPLOAD_CHUNK_ALIGN = 256 * 1024  # Requisito de Drive API resumable upload (256 KiB)
 DEFAULT_UPLOAD_CHUNK_SIZE = 64 * 1024 * 1024
-DEFAULT_DOWNLOAD_STREAMS = 8
+MAX_DOWNLOAD_STREAMS = 64
+DEFAULT_DOWNLOAD_STREAMS = max(
+    1, min(MAX_DOWNLOAD_STREAMS, int(os.environ.get("DRIVE_DOWNLOAD_STREAMS", "16")))
+)
+DEFAULT_DOWNLOAD_CHUNK_SIZE = (
+    max(8, int(os.environ.get("DRIVE_DOWNLOAD_CHUNK_MIB", "64"))) * 1024 * 1024
+)
+DOWNLOAD_READ_CHUNK_SIZE = 4 * 1024 * 1024  # 4 MiB por lectura HTTP -> menor contención de lock/syscall
 
 
 def find_rclone_conf(conf_path: Optional[str | Path] = None) -> Optional[Path]:
@@ -161,7 +169,7 @@ class DriveAPIClient:
         sess = getattr(self._thread_local, "session", None)
         if sess is None:
             sess = requests.Session()
-            adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16)
+            adapter = HTTPAdapter(pool_connections=MAX_DOWNLOAD_STREAMS, pool_maxsize=MAX_DOWNLOAD_STREAMS)
             sess.mount("https://", adapter)
             sess.mount("http://", adapter)
             self._thread_local.session = sess
@@ -469,177 +477,299 @@ class DriveAPIClient:
         _walk(start_id, "")
         return found
 
+    def _download_range_to_fd(
+        self,
+        file_id: str,
+        fd: int,
+        start: int,
+        end: int,
+        stop_event: threading.Event,
+        on_bytes: Optional[callable] = None,
+    ) -> int:
+        """Descarga un rango HTTP `bytes=start-end` hacia `fd` con reintentos ante truncamiento/429/5xx."""
+        cur = start
+        last_err: Optional[Exception] = None
+        for attempt in range(6):
+            if stop_event.is_set():
+                return cur - start
+            if cur > end:
+                return cur - start
+            sess = self._get_session()
+            headers = {
+                "Authorization": f"Bearer {self._get_token()}",
+                "Range": f"bytes={cur}-{end}",
+            }
+            try:
+                with sess.get(
+                    f"{DRIVE_FILES_URL}/{file_id}?alt=media&supportsAllDrives=true",
+                    headers=headers,
+                    stream=True,
+                    timeout=self.timeout,
+                ) as resp:
+                    if resp.status_code == 401:
+                        self._get_token(force_refresh=True)
+                        continue
+                    if resp.status_code in (429, 500, 502, 503, 504):
+                        time.sleep(min(15.0, 2.0 ** attempt))
+                        continue
+                    if resp.status_code not in (200, 206):
+                        raise RuntimeError(
+                            f"Drive download HTTP {resp.status_code} para rango {cur}-{end}: {resp.text[:200]}"
+                        )
+                    if resp.status_code == 200 and cur > 0:
+                        raise RuntimeError("Drive API ignoró cabecera Range y devolvió HTTP 200")
+
+                    for chunk in resp.iter_content(chunk_size=DOWNLOAD_READ_CHUNK_SIZE):
+                        if stop_event.is_set():
+                            return cur - start
+                        if not chunk:
+                            continue
+                        remaining = (end - cur) + 1
+                        if len(chunk) > remaining:
+                            chunk = chunk[:remaining]
+                        os.pwrite(fd, chunk, cur)
+                        n = len(chunk)
+                        cur += n
+                        if on_bytes is not None:
+                            on_bytes(n)
+                        if cur > end:
+                            break
+
+                if cur > end:
+                    return end - start + 1
+                raise IOError(f"Stream truncado en byte {cur} (esperado {end + 1})")
+            except (requests.RequestException, IOError, RuntimeError) as exc:
+                last_err = exc
+                if attempt < 5 and not stop_event.is_set():
+                    time.sleep(min(15.0, 1.5 * (attempt + 1)))
+                    continue
+                raise RuntimeError(f"Fallo definitivo en stream {start}-{end}: {last_err}") from exc
+        raise RuntimeError(f"Fallo en stream {start}-{end}: {last_err}")
+
+    def download_files_parallel(
+        self,
+        items: List[Tuple[dict, str | Path]],
+        max_workers: int = DEFAULT_DOWNLOAD_STREAMS,
+        chunk_size: int = DEFAULT_DOWNLOAD_CHUNK_SIZE,
+        progress_interval: float = 5.0,
+    ) -> List[Path]:
+        """
+        Descarga múltiples archivos de Drive concurrentemente usando una cola dinámica
+        (*work-stealing*) de chunks HTTP `Range` compartida entre todos los archivos.
+        Elimina el *tail-latency* de streams lentos y los valles entre shards.
+        """
+        if not items:
+            return []
+
+        effective_chunk_size = max(1024 * 1024, int(chunk_size))
+        results: List[Optional[Path]] = [None] * len(items)
+        active_files: Dict[int, dict] = {}
+        chunk_queue: "queue.Queue[Tuple[int, int, int]]" = queue.Queue()
+        total_bytes_to_download = 0
+
+        for idx, (file_meta, dest_path) in enumerate(items):
+            file_id = file_meta["id"]
+            total_size = int(file_meta.get("size") or 0)
+            if total_size <= 0:
+                meta = self.get_file_metadata(file_id)
+                total_size = int(meta.get("size") or 0)
+
+            dest = Path(dest_path)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+
+            if dest.is_file() and total_size > 0 and dest.stat().st_size == total_size:
+                print(
+                    f"   📦 Hit NVMe local: {dest.name} ({total_size / (1024 ** 3):.2f} GiB) — sin descarga.",
+                    flush=True,
+                )
+                results[idx] = dest
+                continue
+
+            part_path = dest.with_name(f"{dest.name}.part")
+            if total_size == 0:
+                t_zero = time.time()
+                resp = self._request("GET", f"{DRIVE_FILES_URL}/{file_id}?alt=media&supportsAllDrives=true")
+                if resp.status_code != 200:
+                    raise RuntimeError(f"Drive download HTTP {resp.status_code}")
+                fd = os.open(part_path, os.O_CREAT | os.O_RDWR | os.O_TRUNC, 0o644)
+                try:
+                    if resp.content:
+                        os.pwrite(fd, resp.content, 0)
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+                os.replace(part_path, dest)
+                mib = dest.stat().st_size / (1024 ** 2)
+                print(
+                    f"   ✅ {dest.name} descargado en {time.time() - t_zero:.1f}s ({mib:.1f} MiB)",
+                    flush=True,
+                )
+                results[idx] = dest
+                continue
+
+            fd = os.open(part_path, os.O_CREAT | os.O_RDWR | os.O_TRUNC, 0o644)
+            try:
+                os.ftruncate(fd, total_size)
+            except OSError:
+                pass
+
+            num_chunks = math.ceil(total_size / effective_chunk_size)
+            for c_idx in range(num_chunks):
+                r_start = c_idx * effective_chunk_size
+                r_end = min(total_size - 1, r_start + effective_chunk_size - 1)
+                chunk_queue.put((idx, r_start, r_end))
+
+            active_files[idx] = {
+                "file_id": file_id,
+                "dest": dest,
+                "part_path": part_path,
+                "fd": fd,
+                "total_size": total_size,
+                "remaining_chunks": num_chunks,
+                "start_ts": None,
+                "closed": False,
+            }
+            total_bytes_to_download += total_size
+
+        if not active_files:
+            return [r for r in results if r is not None]
+
+        num_streams = max(1, min(int(max_workers), MAX_DOWNLOAD_STREAMS, chunk_queue.qsize()))
+        t_start = time.time()
+        print(
+            f"   ⬇️ Descargando {len(active_files)} archivo(s) ({total_bytes_to_download / (1024 ** 3):.2f} GiB) "
+            f"con {num_streams} streams work-stealing (chunks {effective_chunk_size // (1024 ** 2)} MiB)...",
+            flush=True,
+        )
+
+        progress_lock = threading.Lock()
+        file_lock = threading.Lock()
+        stop_event = threading.Event()
+        bytes_done = 0
+
+        def _on_bytes(n: int) -> None:
+            nonlocal bytes_done
+            with progress_lock:
+                bytes_done += n
+
+        def _finalize_file(file_idx: int) -> None:
+            info = active_files[file_idx]
+            fd = info["fd"]
+            part_path = info["part_path"]
+            dest = info["dest"]
+            total_size = info["total_size"]
+            os.fsync(fd)
+            os.close(fd)
+            info["closed"] = True
+
+            actual = part_path.stat().st_size
+            if total_size > 0 and actual != total_size:
+                part_path.unlink(missing_ok=True)
+                raise IOError(f"Tamaño descargado inconsistente para {dest.name}: {actual} != {total_size}")
+
+            os.replace(part_path, dest)
+            results[file_idx] = dest
+            elapsed_file = max(0.001, time.time() - (info["start_ts"] or t_start))
+            mib = dest.stat().st_size / (1024 ** 2)
+            print(
+                f"   ✅ {dest.name} descargado en {elapsed_file:.1f}s ({mib:.1f} MiB @ {mib / elapsed_file:.1f} MiB/s)",
+                flush=True,
+            )
+
+        def _worker() -> None:
+            while not stop_event.is_set():
+                try:
+                    file_idx, r_start, r_end = chunk_queue.get_nowait()
+                except queue.Empty:
+                    return
+                info = active_files[file_idx]
+                with file_lock:
+                    if info["start_ts"] is None:
+                        info["start_ts"] = time.time()
+                try:
+                    self._download_range_to_fd(
+                        file_id=info["file_id"],
+                        fd=info["fd"],
+                        start=r_start,
+                        end=r_end,
+                        stop_event=stop_event,
+                        on_bytes=_on_bytes,
+                    )
+                    if stop_event.is_set():
+                        return
+                    finalize_now = False
+                    with file_lock:
+                        info["remaining_chunks"] -= 1
+                        if info["remaining_chunks"] == 0:
+                            finalize_now = True
+                    if finalize_now:
+                        _finalize_file(file_idx)
+                except Exception:
+                    stop_event.set()
+                    raise
+                finally:
+                    chunk_queue.task_done()
+
+        try:
+            with ThreadPoolExecutor(max_workers=num_streams) as pool:
+                futures = [pool.submit(_worker) for _ in range(num_streams)]
+                pending = set(futures)
+                last_report = time.time()
+                while pending:
+                    done_now = set()
+                    for fut in list(pending):
+                        if fut.done():
+                            fut.result()
+                            done_now.add(fut)
+                    pending -= done_now
+                    now = time.time()
+                    if pending and (now - last_report >= progress_interval):
+                        last_report = now
+                        with progress_lock:
+                            cur_bytes = bytes_done
+                        elapsed = max(0.001, now - t_start)
+                        pct = (cur_bytes / total_bytes_to_download) * 100.0 if total_bytes_to_download else 0.0
+                        mib_s = (cur_bytes / (1024 ** 2)) / elapsed
+                        print(
+                            f"   [Drive API @ {int(elapsed)}s] {cur_bytes / (1024 ** 3):.2f} / "
+                            f"{total_bytes_to_download / (1024 ** 3):.2f} GiB ({pct:.1f}%) | {mib_s:.1f} MiB/s",
+                            flush=True,
+                        )
+                    if pending:
+                        time.sleep(0.25)
+        except Exception:
+            stop_event.set()
+            for info in active_files.values():
+                if not info["closed"]:
+                    try:
+                        os.close(info["fd"])
+                    except OSError:
+                        pass
+                    info["closed"] = True
+                info["part_path"].unlink(missing_ok=True)
+            raise
+
+        return [r for r in results if r is not None]
+
     def download_file_parallel(
         self,
         file_meta: dict,
         dest_path: str | Path,
         max_workers: int = DEFAULT_DOWNLOAD_STREAMS,
         progress_interval: float = 5.0,
+        chunk_size: int = DEFAULT_DOWNLOAD_CHUNK_SIZE,
     ) -> Path:
         """
-        Descarga un archivo de Drive hacia `dest_path` usando `max_workers` streams HTTP `Range`
-        concurrentes y `os.pwrite()` directo sin archivos temporales concatenados.
+        Descarga un archivo de Drive hacia `dest_path` usando streams HTTP `Range`
+        concurrentes (cola *work-stealing*) y `os.pwrite()` directo sin archivos temporales concatenados.
         """
-        file_id = file_meta["id"]
-        total_size = int(file_meta.get("size") or 0)
-        if total_size <= 0:
-            meta = self.get_file_metadata(file_id)
-            total_size = int(meta.get("size") or 0)
-
-        dest = Path(dest_path)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-
-        if dest.is_file() and total_size > 0 and dest.stat().st_size == total_size:
-            print(
-                f"   📦 Hit NVMe local: {dest.name} ({total_size / (1024 ** 3):.2f} GiB) — sin descarga.",
-                flush=True,
-            )
-            return dest
-
-        part_path = dest.with_name(f"{dest.name}.part")
-        num_streams = max(1, min(max_workers, 8))
-        if total_size < 8 * 1024 * 1024:
-            num_streams = 1
-
-        t_start = time.time()
-        print(
-            f"   ⬇️ Descargando {dest.name} ({total_size / (1024 ** 3):.2f} GiB) con {num_streams} streams HTTP Range...",
-            flush=True,
+        downloaded = self.download_files_parallel(
+            items=[(file_meta, dest_path)],
+            max_workers=max_workers,
+            chunk_size=chunk_size,
+            progress_interval=progress_interval,
         )
-
-        fd = os.open(part_path, os.O_CREAT | os.O_RDWR | os.O_TRUNC, 0o644)
-        try:
-            if total_size > 0:
-                try:
-                    os.ftruncate(fd, total_size)
-                except OSError:
-                    pass
-
-            progress_lock = threading.Lock()
-            bytes_done = 0
-
-            def _download_range(start: int, end: int) -> int:
-                nonlocal bytes_done
-                cur = start
-                last_err: Optional[Exception] = None
-                for attempt in range(6):
-                    if cur > end:
-                        return cur - start
-                    sess = self._get_session()
-                    headers = {
-                        "Authorization": f"Bearer {self._get_token()}",
-                        "Range": f"bytes={cur}-{end}",
-                    }
-                    try:
-                        with sess.get(
-                            f"{DRIVE_FILES_URL}/{file_id}?alt=media&supportsAllDrives=true",
-                            headers=headers,
-                            stream=True,
-                            timeout=self.timeout,
-                        ) as resp:
-                            if resp.status_code == 401:
-                                self._get_token(force_refresh=True)
-                                continue
-                            if resp.status_code in (429, 500, 502, 503, 504):
-                                time.sleep(min(15.0, 2.0 ** attempt))
-                                continue
-                            if resp.status_code not in (200, 206):
-                                raise RuntimeError(
-                                    f"Drive download HTTP {resp.status_code} para rango {cur}-{end}: {resp.text[:200]}"
-                                )
-                            if resp.status_code == 200 and cur > 0:
-                                raise RuntimeError("Drive API ignoró cabecera Range y devolvió HTTP 200")
-
-                            for chunk in resp.iter_content(chunk_size=1024 * 1024):
-                                if not chunk:
-                                    continue
-                                remaining = (end - cur) + 1
-                                if len(chunk) > remaining:
-                                    chunk = chunk[:remaining]
-                                os.pwrite(fd, chunk, cur)
-                                cur += len(chunk)
-                                with progress_lock:
-                                    bytes_done += len(chunk)
-                                if cur > end:
-                                    break
-
-                        if cur > end:
-                            return end - start + 1
-                        raise IOError(f"Stream truncado en byte {cur} (esperado {end + 1})")
-                    except (requests.RequestException, IOError, RuntimeError) as exc:
-                        last_err = exc
-                        if attempt < 5:
-                            time.sleep(min(15.0, 1.5 * (attempt + 1)))
-                            continue
-                        raise RuntimeError(f"Fallo definitivo en stream {start}-{end}: {last_err}") from exc
-                raise RuntimeError(f"Fallo en stream {start}-{end}: {last_err}")
-
-            if total_size == 0:
-                resp = self._request("GET", f"{DRIVE_FILES_URL}/{file_id}?alt=media&supportsAllDrives=true")
-                if resp.status_code != 200:
-                    raise RuntimeError(f"Drive download HTTP {resp.status_code}")
-                os.pwrite(fd, resp.content, 0)
-                bytes_done = len(resp.content)
-            else:
-                chunk_span = math.ceil(total_size / num_streams)
-                ranges: List[Tuple[int, int]] = []
-                for idx in range(num_streams):
-                    r_start = idx * chunk_span
-                    if r_start >= total_size:
-                        break
-                    r_end = min(total_size - 1, (idx + 1) * chunk_span - 1)
-                    ranges.append((r_start, r_end))
-
-                with ThreadPoolExecutor(max_workers=len(ranges)) as pool:
-                    futures = [pool.submit(_download_range, s, e) for s, e in ranges]
-                    pending = set(futures)
-                    last_report = time.time()
-                    while pending:
-                        done_now = set()
-                        for fut in list(pending):
-                            if fut.done():
-                                fut.result()
-                                done_now.add(fut)
-                        pending -= done_now
-                        now = time.time()
-                        if pending and (now - last_report >= progress_interval):
-                            last_report = now
-                            with progress_lock:
-                                cur_bytes = bytes_done
-                            elapsed = max(0.001, now - t_start)
-                            pct = (cur_bytes / total_size) * 100.0 if total_size else 0.0
-                            mib_s = (cur_bytes / (1024 ** 2)) / elapsed
-                            print(
-                                f"   [Drive API @ {int(elapsed)}s] {cur_bytes / (1024 ** 3):.2f} / "
-                                f"{total_size / (1024 ** 3):.2f} GiB ({pct:.1f}%) | {mib_s:.1f} MiB/s",
-                                flush=True,
-                            )
-                        if pending:
-                            time.sleep(0.25)
-
-            os.fsync(fd)
-        except Exception:
-            try:
-                os.close(fd)
-            except OSError:
-                pass
-            part_path.unlink(missing_ok=True)
-            raise
-
-        os.close(fd)
-        if total_size > 0 and part_path.stat().st_size != total_size:
-            actual = part_path.stat().st_size
-            part_path.unlink(missing_ok=True)
-            raise IOError(f"Tamaño descargado inconsistente para {dest.name}: {actual} != {total_size}")
-
-        os.replace(part_path, dest)
-        elapsed_total = max(0.001, time.time() - t_start)
-        mib = dest.stat().st_size / (1024 ** 2)
-        print(
-            f"   ✅ {dest.name} descargado en {elapsed_total:.1f}s ({mib:.1f} MiB @ {mib / elapsed_total:.1f} MiB/s)",
-            flush=True,
-        )
-        return dest
+        return downloaded[0]
 
     def upload_file_resumable(
         self,
@@ -840,11 +970,12 @@ def download_model_files(
     local_base_dir: str | Path = "/content/local_models",
     conf_path: Optional[str | Path] = None,
     max_workers: int = DEFAULT_DOWNLOAD_STREAMS,
+    chunk_size: int = DEFAULT_DOWNLOAD_CHUNK_SIZE,
 ) -> Optional[str]:
     """
     Punto de entrada seguro para Tier 1/2/3/4:
-    Resuelve `archivo_modelo` (y todos sus shards si aplica) en Drive y los descarga con 8 streams
-    HTTP `Range` hacia `/content/local_models/...`.
+    Resuelve `archivo_modelo` (y todos sus shards si aplica) en Drive y los descarga mediante
+    una cola unificada *work-stealing* de chunks HTTP `Range` hacia `/content/local_models/...`.
     Retorna la ruta local al GGUF principal o `None` si falta `rclone.conf`, el modelo no está en caché
     o falla la API (permitiendo fallback limpio a Hugging Face).
     """
@@ -868,12 +999,16 @@ def download_model_files(
 
         t_all = time.time()
         print(
-            f"📥 Descargando {len(files)} archivo(s) desde Drive API v3 (8 streams Range) hacia {model_root}...",
+            f"📥 Descargando {len(files)} archivo(s) desde Drive API v3 "
+            f"({min(max_workers, MAX_DOWNLOAD_STREAMS)} streams work-stealing) hacia {model_root}...",
             flush=True,
         )
-        for item in files:
-            dest_file = model_root / item["rel_path"]
-            client.download_file_parallel(item, dest_file, max_workers=max_workers)
+        download_items = [(item, model_root / item["rel_path"]) for item in files]
+        client.download_files_parallel(
+            download_items,
+            max_workers=max_workers,
+            chunk_size=chunk_size,
+        )
 
         primary_path = model_root / Path(archivo_modelo)
         if primary_path.is_file():
