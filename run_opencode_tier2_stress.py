@@ -39,9 +39,16 @@ def get_colab_balance():
 
 
 def write_opencode_project_config(ws: Path, base_url: str, model_id: str = "qwen4-35b-a3b-cyber:iq3"):
+    reserved_tokens = int(os.environ.get("TIER2_COMPACTION_RESERVED", "104858"))
     cfg = {
         "$schema": "https://opencode.ai/config.json",
         "model": f"colab-tier2/{model_id}",
+        "compaction": {
+            "auto": True,
+            "prune": True,
+            "preserve_recent_tokens": 8000,
+            "reserved": reserved_tokens,
+        },
         "provider": {
             "colab-tier2": {
                 "npm": "@ai-sdk/openai-compatible",

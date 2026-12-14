@@ -66,6 +66,7 @@ def main():
         stop_keepalive = start_colab_keepalive(session_name, interval_sec=180)
         write_opencode_project_config(work_dir, tunnel_url)
         print(f"🚀 Abriendo OpenCode en {work_dir} (modelo: colab-tier2/qwen4-35b-a3b-cyber:iq3)...")
+        print("🧠 Memoria MCP: agent-memory | Compactación: auto + prune (usa /compact, --continue o --fork en sesiones largas)")
 
         env = os.environ.copy()
         env["PATH"] = f"{Path.home() / '.opencode/bin'}:{Path.home() / '.local/bin'}:{env.get('PATH', '')}"
