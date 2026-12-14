@@ -43,6 +43,18 @@ def start_colab_keepalive(session_name: str, interval_sec: int = 180) -> threadi
     return stop_event
 
 
+def format_duration(seconds: float) -> str:
+    """Formatea una duración en segundos como Xh Ym Zs legible."""
+    total = max(0, int(seconds))
+    hours, rem = divmod(total, 3600)
+    minutes, secs = divmod(rem, 60)
+    if hours:
+        return f"{hours}h {minutes}m {secs}s"
+    if minutes:
+        return f"{minutes}m {secs}s"
+    return f"{secs}s"
+
+
 def main():
     parser = argparse.ArgumentParser(description="Lanzar OpenCode conectado a Colab Jarvis (Tier 2 / L4)")
     parser.add_argument("--dir", "-d", default=".", help="Directorio del proyecto (default: directorio actual)")
@@ -54,6 +66,7 @@ def main():
         print(f"❌ El directorio no existe: {work_dir}", file=sys.stderr)
         sys.exit(1)
 
+    session_start = time.monotonic()
     session_name = f"oc-t2-{int(time.time())}"
     init_bal, _ = get_colab_balance()
     oc_json = work_dir / "opencode.json"
@@ -85,11 +98,21 @@ def main():
         if not args.keep_session:
             print(f"\n🛑 [Zero-Waste] Apagando sesión {session_name}...")
             subprocess.run(["colab", "stop", "-s", session_name], check=False)
+            elapsed_str = format_duration(time.monotonic() - session_start)
             fin_bal, fin_rate = get_colab_balance()
             if init_bal is not None and fin_bal is not None:
-                print(f"💰 CUs gastadas: {round(init_bal - fin_bal, 4)} | Balance: {fin_bal} CU | Rate: {fin_rate}/hr")
+                print(
+                    f"💰 CUs gastadas: {round(init_bal - fin_bal, 4)} | "
+                    f"⏱️ Duración: {elapsed_str} | Balance: {fin_bal} CU | Rate: {fin_rate}/hr"
+                )
+            else:
+                print(f"⏱️ Duración de sesión: {elapsed_str}")
         else:
-            print(f"\n⚠️ Sesión conservada activa: {session_name} (recuerda ejecutar: colab stop -s {session_name})")
+            elapsed_str = format_duration(time.monotonic() - session_start)
+            print(
+                f"\n⚠️ Sesión conservada activa: {session_name} "
+                f"(⏱️ Duración: {elapsed_str} | recuerda ejecutar: colab stop -s {session_name})"
+            )
 
 
 if __name__ == "__main__":
