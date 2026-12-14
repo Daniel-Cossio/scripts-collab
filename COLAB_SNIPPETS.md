@@ -22,12 +22,12 @@ Detecta si Colab te asignó Tesla T4, NVIDIA L4, A100 40GB o A100 80GB y configu
 
 ---
 
-## 🚀 2. Tier 4: NVIDIA A100 80GB (MoE Frontier 262k Contexto - 130 tok/s)
+## 🚀 2. Viernes (Tier 4): NVIDIA A100 80GB (MoE Frontier 262k Contexto - 130 tok/s)
 Arranca `Huihui-Qwen3.6-35B-A3B-Claude-4.7-Opus-APEX` en cuantización de alta fidelidad `Q6_K` con **262,144 tokens** de contexto:
 
 ```python
 # ==============================================================================
-# COLAB LAUNCHER - TIER 4: NVIDIA A100 (80 GB VRAM)
+# COLAB LAUNCHER - VIERNES (TIER 4: NVIDIA A100 80 GB VRAM)
 # Modelo: Huihui Qwen 3.6 35B-A3B Claude 4.7 Opus APEX (MoE 130 tok/s - 262k ctx)
 # ==============================================================================
 !rm -rf /content/scripts-collab
@@ -47,12 +47,12 @@ Arranca `Huihui-Qwen3.6-35B-A3B-Claude-4.7-Opus-APEX` en cuantización de alta f
 
 ---
 
-## 🌙 3. Tier 3: NVIDIA A100 40GB (MoE + Atención Lineal - 512k Contexto)
+## 🌙 3. Veronica (Tier 3): NVIDIA A100 40GB (MoE + Atención Lineal - 512k Contexto)
 Arranca `Kimi-Linear-48B-A3B-Instruct-abliterated` en cuantización `i1-Q4_K_M` (29.7 GB) con **524,288 tokens** de contexto nativo:
 
 ```python
 # ==============================================================================
-# COLAB LAUNCHER - TIER 3: NVIDIA A100 (40 GB VRAM)
+# COLAB LAUNCHER - VERONICA (TIER 3: NVIDIA A100 40 GB VRAM)
 # Modelo: Kimi Linear 48B-A3B Abliterated (MoE 3B activos, 512k ctx, kv: f16)
 # ==============================================================================
 !rm -rf /content/scripts-collab
@@ -62,12 +62,12 @@ Arranca `Kimi-Linear-48B-A3B-Instruct-abliterated` en cuantización `i1-Q4_K_M` 
 
 ---
 
-## ⚡ 4. Tier 2: NVIDIA L4 24GB (Colab Pro - SWE Profesional MoE 128k)
+## ⚡ 4. Jarvis (Tier 2): NVIDIA L4 24GB (Colab Pro - SWE Profesional MoE 128k)
 Arranca `Huihui-Qwen3.6-35B-A3B-abliterated` en cuantización `Q3_K_M` con **131,072 tokens** de contexto a **~90 tok/s**:
 
 ```python
 # ==============================================================================
-# COLAB LAUNCHER - TIER 2: NVIDIA L4 (24 GB VRAM)
+# COLAB LAUNCHER - JARVIS (TIER 2: NVIDIA L4 24 GB VRAM)
 # Modelo: Huihui Qwen 3.6 35B-A3B MoE (128k ctx, ~90 tok/s)
 # ==============================================================================
 !rm -rf /content/scripts-collab
@@ -77,12 +77,12 @@ Arranca `Huihui-Qwen3.6-35B-A3B-abliterated` en cuantización `Q3_K_M` con **131
 
 ---
 
-## 🧠 5. Tier 1: Tesla T4 15GB (Entorno Gratuito - 128k Contexto)
+## 🧠 5. Babas (Tier 1): Tesla T4 15GB (Entorno Gratuito - 128k Contexto)
 Arranca `DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED` en cuantización `i1-Q4_K_M` con **131,072 tokens** de contexto a **45 tok/s** sin gastar créditos de cómputo:
 
 ```python
 # ==============================================================================
-# COLAB LAUNCHER - TIER 1: TESLA T4 (15.3 GB VRAM - GRATIS)
+# COLAB LAUNCHER - BABAS (TIER 1: TESLA T4 15.3 GB VRAM - GRATIS)
 # Modelo: DeepSeek-V4-Pro Qwen 3.5 9B Uncensored (128k ctx, 45 tok/s)
 # ==============================================================================
 !rm -rf /content/scripts-collab

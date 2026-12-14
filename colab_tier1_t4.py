@@ -1,5 +1,5 @@
 # ==============================================================================
-# SERVIDOR LLAMA-SERVER EN GOOGLE COLAB - TIER 1: TESLA T4 (15.3 GB VRAM)
+# SERVIDOR LLAMA-SERVER EN GOOGLE COLAB - BABAS (TIER 1: TESLA T4 15.3 GB VRAM)
 # Especialidad: Agilidad, Contexto Masivo (128k Tokens) y Cero Costo de Créditos
 # ==============================================================================
 import subprocess
@@ -122,7 +122,7 @@ DESCRIPCION = CFG_MODELO["desc"]
 CONTEXT_TOKENS = os.environ.get("COLAB_CONTEXT_TOKENS", CFG_MODELO["context"])
 
 print("=" * 75)
-print("🚀 GOOGLE COLAB LLAMA-SERVER | TIER 1: TESLA T4")
+print("🚀 GOOGLE COLAB LLAMA-SERVER | BABAS (TIER 1: TESLA T4)")
 print(f"🎯 Modelo activo:      {DESCRIPCION}")
 print(f"📦 Repositorio GGUF:   {REPO_MODELO}")
 if ARCHIVO_MODELO:

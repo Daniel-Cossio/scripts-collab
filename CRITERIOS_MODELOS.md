@@ -37,10 +37,10 @@ Este documento sirve como **guía de referencia y plantilla de búsqueda** para 
 
 | Tier | Hardware Colab | VRAM Máxima | Límite Peso GGUF | Contexto Objetivo | Perfil de Modelo Buscado |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Tier 1** | Tesla T4 *(Gratis)* | **15.3 GB** | **<= 6.5 GB** | **128k tokens** | 7B a 9B cuantizado (`Q4_K_M`), alta velocidad (45+ tok/s). |
-| **Tier 2** | NVIDIA L4 *(Pro)* | **24.0 GB** | **<= 18.0 GB** | **128k tokens** | MoE 30B–35B (`Q3_K_M`), SWE profesional (70–90 tok/s). |
-| **Tier 3** | NVIDIA A100 *(40GB)* | **40.5 GB** | **<= 30.0 GB** | **262k – 512k** | MoE con atención lineal o MoE mediano con contexto gigante. |
-| **Tier 4** | NVIDIA A100 *(80GB)* | **81.9 GB** | **<= 50.0 GB** | **262k tokens** | MoE Frontier en `Q6_K` (130 tok/s) o denso 70B en `Q4_K_M`. |
+| **Babas (Tier 1)** | Tesla T4 *(Gratis)* | **15.3 GB** | **<= 6.5 GB** | **128k tokens** | 7B a 9B cuantizado (`Q4_K_M`), alta velocidad (45+ tok/s). |
+| **Jarvis (Tier 2)** | NVIDIA L4 *(Pro)* | **24.0 GB** | **<= 18.0 GB** | **128k tokens** | MoE 30B–35B (`Q3_K_M`), SWE profesional (70–90 tok/s). |
+| **Veronica (Tier 3)** | NVIDIA A100 *(40GB)* | **40.5 GB** | **<= 30.0 GB** | **262k – 512k** | MoE con atención lineal o MoE mediano con contexto gigante. |
+| **Viernes (Tier 4)** | NVIDIA A100 *(80GB)* | **81.9 GB** | **<= 50.0 GB** | **262k tokens** | MoE Frontier en `Q6_K` (130 tok/s) o denso 70B en `Q4_K_M`. |
 
 ---
 

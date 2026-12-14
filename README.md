@@ -19,10 +19,10 @@ Este repositorio opera bajo una estricta directriz de seguridad:
 
 | Tier | Hardware Colab | VRAM | Modelo Principal (0% Censura) | Contexto | Enfoque de Uso |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Tier 1** | Tesla T4 *(Gratis)* | 15.3 GB | `DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED` | **128k tokens** | Costo cero, refactorización masiva, 45 tok/s |
-| **Tier 2** | NVIDIA L4 *(Pro)* | 24.0 GB | `Huihui-Qwen3.6-35B-A3B MoE` (`Q3_K_M`) | **128k tokens** | MoE ultra-rápido (~90 tok/s), SWE profesional |
-| **Tier 3** | NVIDIA A100 *(40GB)* | 40.5 GB | `Kimi-Linear-48B-A3B-abliterated` (`i1-Q4_K_M`, 29.7 GB) | **512k tokens** | MoE 3B activos + atención lineal, contexto extremo en 40 GB |
-| **Tier 4** | NVIDIA A100 *(80GB)* | 81.9 GB | `Huihui-Qwen3.6-Claude-4.7-Opus-APEX` (`Q6_K`) | **262k tokens** | MoE Frontier ultra-rápido (~130 tok/s), 262k ctx nativo |
+| **Babas (Tier 1)** | Tesla T4 *(Gratis)* | 15.3 GB | `DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED` | **128k tokens** | Costo cero, refactorización masiva, 45 tok/s |
+| **Jarvis (Tier 2)** | NVIDIA L4 *(Pro)* | 24.0 GB | `Huihui-Qwen3.6-35B-A3B MoE` (`Q3_K_M`) | **128k tokens** | MoE ultra-rápido (~90 tok/s), SWE profesional |
+| **Veronica (Tier 3)** | NVIDIA A100 *(40GB)* | 40.5 GB | `Kimi-Linear-48B-A3B-abliterated` (`i1-Q4_K_M`, 29.7 GB) | **512k tokens** | MoE 3B activos + atención lineal, contexto extremo en 40 GB |
+| **Viernes (Tier 4)** | NVIDIA A100 *(80GB)* | 81.9 GB | `Huihui-Qwen3.6-Claude-4.7-Opus-APEX` (`Q6_K`) | **262k tokens** | MoE Frontier ultra-rápido (~130 tok/s), 262k ctx nativo |
 
 ---
 

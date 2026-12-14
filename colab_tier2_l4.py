@@ -1,5 +1,5 @@
 # ==============================================================================
-# SERVIDOR LLAMA-SERVER EN GOOGLE COLAB - TIER 2: NVIDIA L4 (24 GB VRAM)
+# SERVIDOR LLAMA-SERVER EN GOOGLE COLAB - JARVIS (TIER 2: NVIDIA L4 24 GB VRAM)
 # Especialidad: Desarrollo Agéntico Profesional (OpenCode), SWE Bench y Razonamiento
 # ==============================================================================
 import subprocess
@@ -137,7 +137,7 @@ DESCRIPCION = CFG_MODELO["desc"]
 CONTEXT_TOKENS = os.environ.get("COLAB_CONTEXT_TOKENS", CFG_MODELO["context"])
 
 print("=" * 75)
-print("🚀 GOOGLE COLAB LLAMA-SERVER | TIER 2: NVIDIA L4 (24 GB VRAM)")
+print("🚀 GOOGLE COLAB LLAMA-SERVER | JARVIS (TIER 2: NVIDIA L4 24 GB VRAM)")
 print(f"🎯 Modelo activo:      {DESCRIPCION}")
 print(f"📦 Repositorio GGUF:   {REPO_MODELO}")
 if ARCHIVO_MODELO:

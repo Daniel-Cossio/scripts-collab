@@ -35,15 +35,33 @@ def get_colab_balance():
         print(f"⚠️ Error al consultar colab usage: {e}")
         return None, None
 
-def run_tier_benchmark(tier_id: str):
+def resolve_tier_id(config: dict, tier_arg: str) -> str | None:
+    """Resuelve un ID numérico o nombre clave (Babas/Jarvis/Veronica/Viernes) al ID de tiers.json."""
+    key = str(tier_arg).strip().lower()
+    aliases = config.get("tier_aliases", {})
+    if key in aliases:
+        return str(aliases[key])
+    if key in config.get("tiers", {}):
+        return key
+    for tid, info in config.get("tiers", {}).items():
+        codename = str(info.get("codename", "")).lower()
+        tier_aliases = [str(a).lower() for a in info.get("aliases", [])]
+        if key == codename or key in tier_aliases:
+            return str(tid)
+    return None
+
+
+def run_tier_benchmark(tier_arg: str):
     with open(TIERS_CONFIG_PATH, "r", encoding="utf-8") as f:
         config = json.load(f)
-    
-    tier_info = config["tiers"].get(str(tier_id))
+
+    tier_id = resolve_tier_id(config, tier_arg)
+    tier_info = config["tiers"].get(tier_id) if tier_id else None
     if not tier_info:
-        print(f"❌ Error: Tier {tier_id} no existe en tiers.json")
+        print(f"❌ Error: Tier '{tier_arg}' no existe en tiers.json")
         return None
 
+    codename = tier_info.get("codename", f"Tier {tier_id}")
     session_name = f"bench-t{tier_id}-{int(time.time())}"
     accelerator = tier_info["accelerator"]
     high_mem = tier_info.get("high_mem", False)
@@ -51,7 +69,7 @@ def run_tier_benchmark(tier_id: str):
     script_path = SCRIPTS_DIR / script_name
 
     print("\n" + "=" * 75)
-    print(f"🚀 INICIANDO BENCHMARK: Tier {tier_id} ({tier_info['name']})")
+    print(f"🚀 INICIANDO BENCHMARK: {codename} (Tier {tier_id} | {tier_info['name']})")
     print(f"   Acelerador: {accelerator} | High-Mem: {high_mem} | Modelo: {tier_info['model_alias']}")
     print("=" * 75)
 
@@ -158,11 +176,16 @@ def run_tier_benchmark(tier_id: str):
     return telemetry
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Colab Tier Benchmarker")
-    parser.add_argument("--tier", "-t", required=True, choices=["1", "2", "3", "4", "all"], help="Tier a evaluar")
+    parser = argparse.ArgumentParser(description="Colab Tier Benchmarker (Babas/Jarvis/Veronica/Viernes)")
+    parser.add_argument(
+        "--tier",
+        "-t",
+        required=True,
+        help="Tier a evaluar: 1..4, babas, jarvis, veronica, viernes o all",
+    )
     args = parser.parse_args()
 
-    if args.tier == "all":
+    if args.tier.strip().lower() == "all":
         for t in ["1", "2", "3", "4"]:
             run_tier_benchmark(t)
     else:

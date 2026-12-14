@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Lanzador interactivo de OpenCode conectado a Google Colab Tier 2 (NVIDIA L4).
+Lanzador interactivo de OpenCode conectado a Google Colab Jarvis (Tier 2: NVIDIA L4).
 Provisiona la L4, espera el túnel Cloudflare, escribe opencode.json en el directorio
 objetivo, abre OpenCode TUI y garantiza el apagado Zero-Waste al salir.
 """
@@ -44,7 +44,7 @@ def start_colab_keepalive(session_name: str, interval_sec: int = 180) -> threadi
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Lanzar OpenCode conectado a Colab Tier 2 (L4)")
+    parser = argparse.ArgumentParser(description="Lanzar OpenCode conectado a Colab Jarvis (Tier 2 / L4)")
     parser.add_argument("--dir", "-d", default=".", help="Directorio del proyecto (default: directorio actual)")
     parser.add_argument("--keep-session", action="store_true", help="No apagar la VM de Colab al cerrar OpenCode")
     args, extra_opencode_args = parser.parse_known_args()

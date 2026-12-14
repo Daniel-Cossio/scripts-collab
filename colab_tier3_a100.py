@@ -1,5 +1,5 @@
 # ==============================================================================
-# SERVIDOR LLAMA-SERVER EN GOOGLE COLAB - TIER 3: NVIDIA A100 (40GB / 80GB VRAM)
+# SERVIDOR LLAMA-SERVER EN GOOGLE COLAB - VERONICA (TIER 3: NVIDIA A100 40GB / 80GB VRAM)
 # Especialidad: Nivel Frontier, Razonamiento Matemático/Arquitectónico Extremo
 # ==============================================================================
 import subprocess
@@ -116,7 +116,7 @@ DESCRIPCION = CFG_MODELO["desc"]
 CONTEXT_TOKENS = os.environ.get("COLAB_CONTEXT_TOKENS", CFG_MODELO["context"])
 
 print("=" * 75)
-print("🚀 GOOGLE COLAB LLAMA-SERVER | TIER 3: NVIDIA A100 (40GB / 80GB)")
+print("🚀 GOOGLE COLAB LLAMA-SERVER | VERONICA (TIER 3: NVIDIA A100 40GB / 80GB)")
 print(f"🎯 Modelo activo:      {DESCRIPCION}")
 print(f"📦 Repositorio GGUF:   {REPO_MODELO}")
 if ARCHIVO_MODELO:

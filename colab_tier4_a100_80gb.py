@@ -1,5 +1,5 @@
 # ==============================================================================
-# SERVIDOR LLAMA-SERVER EN GOOGLE COLAB - TIER 4: NVIDIA A100 (80 GB VRAM)
+# SERVIDOR LLAMA-SERVER EN GOOGLE COLAB - VIERNES (TIER 4: NVIDIA A100 80 GB VRAM)
 # Especialidad: Modelos Frontier 70B/72B en Q4_K_M, 128k Contexto y Q8 KV Cache
 # ==============================================================================
 import subprocess
@@ -113,7 +113,7 @@ DESCRIPCION = CFG_MODELO["desc"]
 CONTEXT_TOKENS = os.environ.get("COLAB_CONTEXT_TOKENS", CFG_MODELO["context"])
 
 print("=" * 75)
-print("🚀 GOOGLE COLAB LLAMA-SERVER | TIER 4: NVIDIA A100 (80 GB HBM2e)")
+print("🚀 GOOGLE COLAB LLAMA-SERVER | VIERNES (TIER 4: NVIDIA A100 80 GB HBM2e)")
 print(f"🎯 Modelo activo:      {DESCRIPCION}")
 print(f"📦 Repositorio GGUF:   {REPO_MODELO}")
 if ARCHIVO_MODELO:
